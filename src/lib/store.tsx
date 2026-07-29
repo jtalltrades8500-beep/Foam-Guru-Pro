@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  PRODUCTS, EQUIPMENT,
+  PRODUCTS, EQUIPMENT, CUSTOMERS,
   type Customer, type CrewMember, type FoamProduct, type MaterialLot,
   type Equipment, type Job, type Estimate,
 } from "./seed";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, supabaseConfigured } from "@/integrations/supabase/client";
 
 
 
@@ -209,7 +209,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // Initial hydrate from localStorage, then Supabase.
   useEffect(() => {
-    setState(load());
+    const local = load();
+    if (!supabaseConfigured) {
+      setState({
+        ...local,
+        role: "super_admin",
+        actualRole: "super_admin",
+        customers: local.customers.length > 0 ? local.customers : CUSTOMERS.slice(0, 2),
+      });
+      setHydrated(true);
+      return;
+    }
+    setState(local);
     setHydrated(true);
     (async () => {
       try {
@@ -250,7 +261,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {}
-    if (applyingRemote.current) return;
+    if (!supabaseConfigured || applyingRemote.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       try {
