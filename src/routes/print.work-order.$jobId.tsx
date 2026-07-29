@@ -1,0 +1,102 @@
+import { createFileRoute, useParams } from "@tanstack/react-router";
+import { useStore } from "@/lib/store";
+import { PrintPage, PrintHeader } from "@/components/print-page";
+import { fmtNum } from "@/lib/calc";
+
+export const Route = createFileRoute("/print/work-order/$jobId")({
+  head: () => ({ meta: [{ title: "Work Order — Foam Guru" }, { name: "robots", content: "noindex" }] }),
+  component: WorkOrderPrint,
+});
+
+function WorkOrderPrint() {
+  const { jobId } = useParams({ from: "/print/work-order/$jobId" });
+  const { state } = useStore();
+  const job = state.jobs.find((j) => j.code === jobId || j.id === jobId);
+  if (!job) {
+    return <PrintPage title="Work Order"><div className="p-6 text-sm">Job not found: {jobId}</div></PrintPage>;
+  }
+  const cust = state.customers.find((c) => c.id === job.customerId);
+  const product = state.products.find((p) => p.id === job.productId);
+  const crew = state.crew.filter((c) => job.crewIds.includes(c.id));
+  const setsNeeded = product ? job.targetBoardFeet / product.theoreticalBfPerSet : 0;
+  const gallonsPerSide = Math.ceil(setsNeeded * 55);
+  const scheduled = new Date(job.scheduledFor);
+
+  return (
+    <PrintPage title={`Work Order ${job.code}`}>
+      <PrintHeader
+        company={state.company}
+        subtitle="Work Order"
+        meta={<><div>#{job.code}</div><div>{scheduled.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}</div></>}
+      />
+
+      <section className="grid grid-cols-2 gap-6 mt-5">
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-neutral-500">Customer</div>
+          <div className="font-bold">{cust?.name}</div>
+          <div className="text-xs text-neutral-700">{cust?.phone}</div>
+          <div className="text-xs text-neutral-700">{cust?.email}</div>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-neutral-500">Job Site</div>
+          <div className="font-bold">{job.address}</div>
+          <div className="text-xs text-neutral-700">{job.city}</div>
+        </div>
+      </section>
+
+      <section className="mt-5">
+        <div className="text-[10px] uppercase tracking-wider text-neutral-500">Scope of Work</div>
+        <div className="text-sm mt-1">{job.scope}</div>
+      </section>
+
+      <section className="mt-5 grid grid-cols-2 gap-6">
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-neutral-500">Product</div>
+          <div className="text-sm font-semibold">{product?.name ?? "—"}</div>
+          <div className="text-xs text-neutral-700">{product?.manufacturer} · {job.foamType}</div>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-neutral-500">Target</div>
+          <div className="text-sm"><span className="font-semibold">{fmtNum(job.targetBoardFeet)}</span> bd ft @ {job.targetThicknessIn}"</div>
+        </div>
+      </section>
+
+      <section className="mt-5">
+        <div className="text-[10px] uppercase tracking-wider text-neutral-500 mb-1">Material Plan</div>
+        <table className="w-full text-sm border border-neutral-300">
+          <tbody>
+            <tr className="border-b border-neutral-200"><td className="px-2 py-1.5 font-semibold w-1/2">Sets needed (approx)</td><td className="px-2 py-1.5">{setsNeeded.toFixed(2)} sets</td></tr>
+            <tr className="border-b border-neutral-200"><td className="px-2 py-1.5 font-semibold">Side A (ISO)</td><td className="px-2 py-1.5">{gallonsPerSide} gal</td></tr>
+            <tr className="border-b border-neutral-200"><td className="px-2 py-1.5 font-semibold">Side B (Resin)</td><td className="px-2 py-1.5">{gallonsPerSide} gal</td></tr>
+            <tr><td className="px-2 py-1.5 font-semibold">Theoretical yield</td><td className="px-2 py-1.5">{product ? fmtNum(product.theoreticalBfPerSet) : "—"} bf/set</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section className="mt-5">
+        <div className="text-[10px] uppercase tracking-wider text-neutral-500 mb-1">Crew Assigned</div>
+        <div className="text-sm">{crew.length ? crew.map((c) => `${c.name} (${c.role})`).join(", ") : "Unassigned"}</div>
+      </section>
+
+      {job.notes && (
+        <section className="mt-5">
+          <div className="text-[10px] uppercase tracking-wider text-neutral-500 mb-1">Notes / Access</div>
+          <div className="text-sm whitespace-pre-wrap">{job.notes}</div>
+        </section>
+      )}
+
+      <section className="mt-8 grid grid-cols-2 gap-6">
+        <div>
+          <div className="border-t border-neutral-400 pt-1 text-xs">Crew Lead Signature / Date</div>
+        </div>
+        <div>
+          <div className="border-t border-neutral-400 pt-1 text-xs">Customer Signature / Date</div>
+        </div>
+      </section>
+
+      <footer className="mt-8 text-[10px] text-neutral-500 text-center">
+        Generated by Foam Guru · {new Date().toLocaleString()}
+      </footer>
+    </PrintPage>
+  );
+}
