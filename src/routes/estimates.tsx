@@ -831,7 +831,7 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
                   v={fmtMoney(materialCost)}
                 />
                 <Row
-                  k={`Spray labor · ${fmtNum(installedBf)} bf × ${fmtMoney(labor)}`}
+                  k={`Spray labor · ${fmtNum(installedBf)} bf × $${labor.toFixed(2)}`}
                   v={fmtMoney(laborCost)}
                 />
                 <Row
@@ -839,7 +839,7 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
                   v={fmtMoney(prepCost)}
                 />
                 <Row
-                  k={`Travel · ${travelMiles} mi × ${fmtMoney(travelRate)} + mobilization`}
+                  k={`Travel · ${travelMiles} mi × $${travelRate.toFixed(2)} + mobilization`}
                   v={fmtMoney(travelCost)}
                 />
                 <Row
@@ -877,7 +877,7 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
                     </div>
                   </div>
                   <div className="text-right text-xs">
-                    <div>{fmtMoney(perBf)}/installed bf</div>
+                    <div>${perBf.toFixed(2)}/installed bf</div>
                     <div className="text-muted-foreground">
                       {fmtMoney(profitAmt)} gross profit ·{" "}
                       {actualMargin.toFixed(1)}%
