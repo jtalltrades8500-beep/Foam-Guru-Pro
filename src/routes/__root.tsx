@@ -11,7 +11,7 @@ import { StoreProvider, useStore } from "@/lib/store";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, supabaseConfigured } from "@/integrations/supabase/client";
 import { claimMyRole } from "@/lib/allowlist.functions";
 import { enforceSessionPersistence } from "@/lib/session-persistence";
 import { Loader2, Shield } from "lucide-react";
@@ -115,7 +115,7 @@ function AuthGate({ children }: { children: ReactNode }) {
   const setRef = useRef(set);
   const routerRef = useRef(router);
   useEffect(() => { setRef.current = set; routerRef.current = router; });
-  const [phase, setPhase] = useState<Phase>("loading");
+  const [phase, setPhase] = useState<Phase>(supabaseConfigured ? "loading" : "authed");
   const [email, setEmail] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -123,6 +123,11 @@ function AuthGate({ children }: { children: ReactNode }) {
 
   // Session watcher + role sync
   useEffect(() => {
+    if (!supabaseConfigured) {
+      setRef.current((state) => ({ ...state, role: "super_admin", actualRole: "super_admin" }));
+      return;
+    }
+
     let cancelled = false;
 
     async function apply(user: { id: string; email?: string | null } | null) {
