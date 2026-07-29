@@ -84,17 +84,36 @@ export type Equipment = {
   issues: string[];
 };
 
+export type EstimateArea = {
+  name: string;
+  shape?: "rectangle" | "gable";
+  lengthFt: number;
+  widthFt: number;
+  riseFt?: number;
+  quantity?: number;
+  openingsSqFt?: number;
+  thicknessIn: number;
+};
+
 export type Estimate = {
   id: string;
   code: string;
   customerId: string;
   createdAt: string;
   status: "draft" | "sent" | "viewed" | "approved" | "declined";
-  areas: { name: string; lengthFt: number; widthFt: number; thicknessIn: number }[];
+  areas: EstimateArea[];
   productId: string;
+  wastePct?: number;
   laborRatePerBf: number;
+  travelMiles?: number;
+  travelRatePerMile?: number;
+  mobilizationCost?: number;
+  prepHours?: number;
+  prepRatePerHour?: number;
+  otherCosts?: number;
   overheadPct: number;
   marginPct: number;
+  discountPct?: number;
   taxPct: number;
   total: number;
 };
