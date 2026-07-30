@@ -34,9 +34,10 @@ export type Employee = {
   email?: string;
   hireDate?: string;
   active: boolean;
-  payType: "hourly" | "salary";
+  payType: "hourly" | "daily" | "salary";
   hourlyRate?: number;
   overtimeRate?: number;
+  dailyRate?: number;
   annualSalary?: number;
   notes?: string;
 };
@@ -283,4 +284,3 @@ export function useHydrated() {
   useEffect(() => setH(true), []);
   return h;
 }
-
