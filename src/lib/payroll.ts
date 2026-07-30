@@ -33,6 +33,7 @@ export type EmployeePay = {
   overtimeHours: number;
   gross: number;
   sessionCount: number;
+  daysWorked?: number;
 };
 
 export function computeWeeklyPay(
@@ -49,6 +50,11 @@ export function computeWeeklyPay(
       return t >= s && t < e;
     });
     const hours = wk.reduce((sum, x) => sum + sessionHours(x), 0);
+    if (emp.payType === "daily") {
+      const days = new Set(wk.map((x) => new Date(x.startedAt).toDateString())).size;
+      const rate = emp.dailyRate ?? 0;
+      return { employee: emp, hours, regularHours: hours, overtimeHours: 0, gross: days * rate, sessionCount: wk.length, daysWorked: days };
+    }
     if (emp.payType === "salary") {
       const weekly = (emp.annualSalary ?? 0) / 52;
       return { employee: emp, hours, regularHours: hours, overtimeHours: 0, gross: weekly, sessionCount: wk.length };
