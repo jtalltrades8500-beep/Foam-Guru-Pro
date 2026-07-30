@@ -17,6 +17,9 @@ import {
   printReportInput,
   searchFoamBrandsInput,
   lookupFoamSpecsInput,
+  startApprenticeshipInput,
+  apprenticeStatusInput,
+  completeApprenticeTaskInput,
   TOOL_DESCRIPTIONS,
 } from "@/lib/ai-tools";
 
@@ -138,6 +141,9 @@ export const Route = createFileRoute("/api/chat")({
           print_report: tool({ description: TOOL_DESCRIPTIONS.print_report, inputSchema: printReportInput }),
           search_foam_brands: tool({ description: TOOL_DESCRIPTIONS.search_foam_brands, inputSchema: searchFoamBrandsInput }),
           lookup_foam_specs: tool({ description: TOOL_DESCRIPTIONS.lookup_foam_specs, inputSchema: lookupFoamSpecsInput }),
+          start_apprenticeship: tool({ description: TOOL_DESCRIPTIONS.start_apprenticeship, inputSchema: startApprenticeshipInput }),
+          apprentice_status: tool({ description: TOOL_DESCRIPTIONS.apprentice_status, inputSchema: apprenticeStatusInput }),
+          complete_apprentice_task: tool({ description: TOOL_DESCRIPTIONS.complete_apprentice_task, inputSchema: completeApprenticeTaskInput }),
         };
 
 
