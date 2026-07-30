@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { OwnerOnly } from "@/components/owner-only";
 import { useMemo, useState } from "react";
-import { useStore } from "@/lib/store";
+import { useStore, useFinancials } from "@/lib/store";
 import { PageHeader } from "@/components/page-header";
 import { KpiCard } from "@/components/kpi-card";
 import { Card } from "@/components/ui/card";
@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { fmtMoney, fmtPct } from "@/lib/calc";
+import { fmtMoney, fmtPct, laborRateFor, jobFees } from "@/lib/calc";
 import type { Job } from "@/lib/seed";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -41,8 +41,9 @@ type Row = {
 
 function ProfitTracker() {
   const { state, set } = useStore();
+  const fin = useFinancials();
   const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "open">("all");
-  const [monthlyTarget, setMonthlyTarget] = useState<number>(45000);
+  const [monthlyTarget, setMonthlyTarget] = useState<number>(fin.monthlyProfitTarget);
 
   const rows: Row[] = useMemo(() => {
     return state.jobs.map((j) => {
@@ -51,14 +52,15 @@ function ProfitTracker() {
       let cost = j.actualCost ?? 0;
       let estimated = false;
       if (!j.actualCost && product) {
-        // Estimate cost = material sets consumed + labor $0.35/bf burden
+        // Estimated cost = material sets + burdened labor + per-job fixed costs (Settings → Financials)
         const bf = j.boardFeetInstalled ?? j.targetBoardFeet;
         const sets = bf / product.theoreticalBfPerSet;
         const material = sets * product.costPerSet;
-        const labor = bf * 0.35;
-        cost = material + labor;
+        const labor = bf * laborRateFor(fin, j.foamType) * (1 + fin.payrollBurdenPct / 100);
+        cost = material + labor + jobFees(fin);
         estimated = true;
       }
+
       const profit = j.quotedPrice - cost;
       const margin = j.quotedPrice > 0 ? (profit / j.quotedPrice) * 100 : 0;
       return {
@@ -71,7 +73,7 @@ function ProfitTracker() {
         estimated,
       };
     });
-  }, [state.jobs, state.customers, state.products]);
+  }, [state.jobs, state.customers, state.products, fin]);
 
   const completedRows = rows.filter((r) => r.job.status === "completed");
   const openRows = rows.filter((r) => r.job.status !== "completed");
@@ -302,7 +304,7 @@ function ProfitTracker() {
           </tbody>
         </table>
         <div className="mt-3 text-[11px] text-muted-foreground">
-          Cost marked "est" is computed from product yield ({/* eslint-disable-next-line */}material sets × cost/set + $0.35/bf labor). Enter an actual cost to override.
+          Cost marked "est" uses your Settings → Financials numbers: material sets × cost/set + {fmtMoney(fin.laborPerBfClosed)}/bf labor +{fin.payrollBurdenPct}% burden + {fmtMoney(jobFees(fin))} per-job costs. Enter an actual cost to override.
         </div>
       </Card>
 
