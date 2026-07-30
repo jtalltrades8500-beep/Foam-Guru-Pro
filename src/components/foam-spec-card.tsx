@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, RefreshCw, Sparkles, AlertTriangle } from "lucide-react";
+import { Loader2, RefreshCw, Sparkles, AlertTriangle, FileText, ExternalLink, Search } from "lucide-react";
 import { lookupFoamSpecs, type FoamSpec } from "@/lib/foam-specs.functions";
 import { useStore } from "@/lib/store";
 import { catalogKey } from "@/lib/foam-catalog";
@@ -20,7 +20,10 @@ export function FoamSpecCard({
 }) {
   const { state, set } = useStore();
   const key = catalogKey(brand, product);
-  const cached: FoamSpec | undefined = (state as any).foamSpecs?.[key];
+  const cachedRaw: FoamSpec | undefined = (state as any).foamSpecs?.[key];
+  // Specs cached before spray/pass settings existed lack these keys — treat as stale.
+  const isStale = !!cachedRaw && (!("pressurePsi" in (cachedRaw as any)) || !("maxPassInches" in (cachedRaw as any)));
+  const cached = isStale ? undefined : cachedRaw;
   const [spec, setSpec] = useState<FoamSpec | null>(cached ?? null);
   const [loading, setLoading] = useState(false);
 
@@ -41,13 +44,14 @@ export function FoamSpecCard({
     }
   };
 
-  // Auto-fetch on first mount if no cached value
+  // Auto-fetch on first mount if no cached value (or the cache predates spray settings)
   useEffect(() => {
     if (!cached && brand && product) {
       void fetchSpec();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [brand, product]);
+
 
   if (loading && !spec) {
     return (
@@ -68,6 +72,17 @@ export function FoamSpecCard({
       </Card>
     );
   }
+
+  const cc = !/open/i.test(spec.type ?? "");
+  const fb = {
+    barrel: "70-80°F (keep drums conditioned, never below 65°F)",
+    hose: cc ? "125-135°F" : "115-125°F",
+    heater: cc ? "125-135°F" : "115-125°F",
+    pressure: cc ? "1,000-1,200 psi dynamic" : "800-1,000 psi dynamic",
+    minPass: cc ? '0.5"' : '1"',
+    maxPass: cc ? '2"' : '6"',
+    cool: cc ? "10-15 min between passes" : "burn-off before next pass",
+  };
 
   return (
     <Card className="p-4 border-border/50 space-y-3">
@@ -91,13 +106,99 @@ export function FoamSpecCard({
         <Field label="Yield / set" value={spec.bfPerSet != null ? `${spec.bfPerSet.toLocaleString()} bd ft` : null} />
         <Field label="Kit size" value={spec.kitGallonsAB != null ? `${spec.kitGallonsAB} gal (A+B)` : null} />
         <Field label="Mix ratio" value={spec.mixRatio} />
-        <Field label="Hose temp" value={spec.hoseTempF} />
         <Field label="Substrate min" value={spec.substrateMinF != null ? `${spec.substrateMinF}°F` : null} />
         <Field label="Ambient" value={spec.ambientMinF != null && spec.ambientMaxF != null ? `${spec.ambientMinF}–${spec.ambientMaxF}°F` : null} />
         <Field label="Fire rating" value={spec.fireRating} />
         <Field label="VOC" value={spec.vocContent} />
         <Field label="Shelf life" value={spec.shelfLifeMonths != null ? `${spec.shelfLifeMonths} mo` : null} />
         <Field label="Tack-free" value={spec.tackFreeMinutes != null ? `${spec.tackFreeMinutes} min` : null} />
+      </div>
+
+      <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
+        <div className="text-[11px] uppercase text-primary tracking-wide font-bold mb-2">
+          Spray settings — barrel temps &amp; pressure
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+          <Field label="Barrel / drum temp" value={spec.barrelTempF} fallback={fb.barrel} />
+          <Field label="Hose temp" value={spec.hoseTempF} fallback={fb.hose} />
+          <Field label="A-side heater (ISO)" value={spec.aHeaterF} fallback={fb.heater} />
+          <Field label="B-side heater (resin)" value={spec.bHeaterF} fallback={fb.heater} />
+          <Field label="Spray pressure" value={spec.pressurePsi} fallback={fb.pressure} />
+          <Field
+            label="Max A/B imbalance"
+            value={spec.pressureImbalanceMaxPsi != null ? `${spec.pressureImbalanceMaxPsi} psi` : null}
+            fallback="100-200 psi"
+          />
+          <Field
+            label="Min pass thickness"
+            value={spec.minPassInches != null ? `${spec.minPassInches}"` : null}
+            fallback={fb.minPass}
+          />
+          <Field
+            label="Max pass thickness"
+            value={spec.maxPassInches != null ? `${spec.maxPassInches}"` : null}
+            fallback={fb.maxPass}
+          />
+          <Field
+            label="Between passes"
+            value={spec.passCoolMinutes != null ? `${spec.passCoolMinutes} min cool` : null}
+            fallback={fb.cool}
+          />
+        </div>
+        <div className="text-[10px] text-muted-foreground mt-2">
+          Values marked <span className="italic">typical</span> aren't on the published TDS — they're standard
+          industry starting points. Dial in to ambient conditions, hose length, and the printed data sheet.
+        </div>
+      </div>
+
+      <div>
+        <div className="text-[11px] uppercase text-muted-foreground tracking-wide mb-1">Data sheets</div>
+        <div className="flex flex-col gap-1">
+          {(spec.documents ?? []).map((d) => (
+            <a
+              key={d.url}
+              href={d.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="flex items-center gap-2 text-xs rounded-md border border-border/50 px-2 py-1.5 hover:border-primary/60 hover:bg-primary/5"
+            >
+              <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span className="truncate flex-1">{d.label}</span>
+              <Badge variant="outline" className="text-[9px] shrink-0">{d.kind}</Badge>
+              <ExternalLink className="h-3 w-3 text-muted-foreground shrink-0" />
+            </a>
+          ))}
+          {spec.manufacturerSite && (
+            <a
+              href={spec.manufacturerSite}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="flex items-center gap-2 text-xs rounded-md border border-border/50 px-2 py-1.5 hover:border-primary/60 hover:bg-primary/5"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span className="truncate flex-1">Manufacturer product page</span>
+            </a>
+          )}
+          {[
+            { t: "Search the official TDS (pdf)", q: `${spec.brand} ${spec.product} technical data sheet pdf` },
+            { t: "Search the SDS (A-side & B-side)", q: `${spec.brand} ${spec.product} safety data sheet pdf` },
+            { t: "Search the code / ESR report", q: `${spec.brand} ${spec.product} ICC-ES evaluation report` },
+          ].map((l) => (
+            <a
+              key={l.t}
+              href={`https://www.google.com/search?q=${encodeURIComponent(l.q)}`}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="flex items-center gap-2 text-xs rounded-md border border-dashed border-border/60 px-2 py-1.5 hover:border-primary/60"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate flex-1">{l.t}</span>
+            </a>
+          ))}
+        </div>
+        <div className="text-[10px] text-muted-foreground mt-1">
+          AI-suggested links — confirm the document opens on the manufacturer's site before relying on it.
+        </div>
       </div>
 
       {spec.primaryUses.length > 0 && (
@@ -117,11 +218,14 @@ export function FoamSpecCard({
   );
 }
 
-function Field({ label, value }: { label: string; value: string | null }) {
+function Field({ label, value, fallback }: { label: string; value: string | null; fallback?: string }) {
+  const showFallback = !value && !!fallback;
   return (
     <div>
       <div className="text-[10px] uppercase text-muted-foreground tracking-wide">{label}</div>
-      <div className="font-semibold">{value ?? <span className="text-muted-foreground/50">—</span>}</div>
+      <div className={showFallback ? "font-semibold text-muted-foreground" : "font-semibold"}>
+        {value ?? (fallback ? <>{fallback} <span className="italic text-[10px]">typical</span></> : <span className="text-muted-foreground/50">—</span>)}
+      </div>
     </div>
   );
 }
