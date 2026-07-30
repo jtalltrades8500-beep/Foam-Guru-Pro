@@ -49,8 +49,9 @@ export const addEmployeeInput = z.object({
   role: z.enum(["Owner", "Sprayer", "Helper", "Foreman", "Office", "Other"]).optional(),
   phone: z.string().optional(),
   email: z.string().optional(),
-  payType: z.enum(["hourly", "salary"]).optional(),
+  payType: z.enum(["hourly", "daily", "salary"]).optional(),
   hourlyRate: z.number().optional(),
+  dailyRate: z.number().optional(),
   annualSalary: z.number().optional(),
   notes: z.string().optional(),
 });
@@ -123,6 +124,21 @@ export const lookupFoamSpecsInput = z.object({
   product: z.string().describe("Product name, e.g. 'Heatlok HFO Pro'."),
 });
 
+export const startApprenticeshipInput = z.object({
+  employeeName: z.string().describe("Employee name or partial match. If they aren't on the roster yet they are added as an Apprentice."),
+  startDate: z.string().optional().describe("ISO date (YYYY-MM-DD) the 2-week program starts. Defaults to today."),
+});
+
+export const apprenticeStatusInput = z.object({
+  employeeName: z.string().optional().describe("Leave empty to report on every active apprentice."),
+});
+
+export const completeApprenticeTaskInput = z.object({
+  employeeName: z.string().describe("Apprentice name or partial match."),
+  day: z.number().describe("Program day number, 1-10."),
+  taskLabel: z.string().optional().describe("Task text fragment to check off. Omit to mark the whole day's tasks complete."),
+});
+
 export type ToolName =
   | "prepare_job"
   | "create_job"
@@ -139,7 +155,10 @@ export type ToolName =
   | "update_company_profile"
   | "print_report"
   | "search_foam_brands"
-  | "lookup_foam_specs";
+  | "lookup_foam_specs"
+  | "start_apprenticeship"
+  | "apprentice_status"
+  | "complete_apprentice_task";
 
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   prepare_job: "Prepare a complete job for final user approval without creating it. The app then logs it instantly after spoken or tapped confirmation.",
@@ -157,6 +176,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_company_profile: "Update the company profile fields (legal name, address, EIN, insurance, license, contact info). Used on printed documents.",
   print_report: "Open a printable, PDF-ready report in a new tab. Use for 'print my schedule', 'send Josh the work order for JOB-1042', 'email the estimate to the customer'.",
   search_foam_brands: "Live-search the spray foam brand/product catalog. Use when the user mentions a brand or asks 'what foam brands do we support' or 'find a closed-cell HFO product'.",
+  start_apprenticeship: "Enroll an employee in the 2-week (10 workday) apprenticeship program. Use for 'start Cody's apprenticeship' or 'put the new guy through training'.",
+  apprentice_status: "Report apprenticeship progress: current day, percent complete, open tasks, and whether the AI comprehension checks passed.",
+  complete_apprentice_task: "Check off apprenticeship task(s) for a given program day. Use for 'mark day 3 done for Cody'.",
   lookup_foam_specs: "Fetch the AI-parsed technical data sheet (density, R/in, yield/set, mix ratio, temps, fire rating, VOC) for a brand+product. Use when the user asks 'what's the R-value of X', 'yield per set for Heatlok', or after picking a product to log.",
 };
 
