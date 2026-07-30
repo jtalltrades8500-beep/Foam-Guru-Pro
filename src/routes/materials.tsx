@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { catalogKey } from "@/lib/foam-catalog";
 import { useStore } from "@/lib/store";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -34,7 +35,14 @@ function MaterialsPage() {
         actions={<AddMaterialSheet />}
       />
       <Tabs defaultValue="inventory">
-        <TabsList><TabsTrigger value="inventory">Inventory</TabsTrigger><TabsTrigger value="equipment">Equipment</TabsTrigger></TabsList>
+        <TabsList>
+          <TabsTrigger value="inventory">Inventory</TabsTrigger>
+          <TabsTrigger value="finder">Product finder</TabsTrigger>
+          <TabsTrigger value="equipment">Equipment</TabsTrigger>
+        </TabsList>
+        <TabsContent value="finder" className="mt-4">
+          <ProductFinder />
+        </TabsContent>
         <TabsContent value="inventory" className="mt-4">
           {state.materials.length === 0 && (
             <Card className="p-6 border-dashed text-center text-sm text-muted-foreground">
@@ -106,111 +114,199 @@ function MaterialsPage() {
     </div>
   );
 
-  function AddMaterialSheet() {
-    const [open, setOpen] = useState(false);
-    const [brand, setBrand] = useState<BrandSelection | null>(null);
-    const [lotNumber, setLotNumber] = useState("");
-    const [gallons, setGallons] = useState("110");
-    const [costPerGallon, setCostPerGallon] = useState("");
+}
 
-    const save = () => {
-      if (!brand) return toast.error("Pick a foam brand");
-      if (!lotNumber.trim()) return toast.error("Lot number required");
-      const gal = Math.max(1, Number(gallons) || 110);
-      const cost = Number(costPerGallon) || 0;
+function autoLot(brand: BrandSelection | null) {
+  const initials = (brand?.product ?? "LOT")
+    .replace(/[^a-zA-Z0-9 ]/g, "")
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 4)
+    .toUpperCase();
+  const d = new Date();
+  return `${initials || "LOT"}-${d.getFullYear().toString().slice(2)}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${Math.floor(Math.random() * 900 + 100)}`;
+}
 
-      // Ensure product exists in the shared product list
-      let product = state.products.find(
-        (p) => p.name.toLowerCase() === brand.product.toLowerCase() &&
-               p.manufacturer.toLowerCase() === brand.brand.toLowerCase(),
-      );
-      const newProduct: FoamProduct | null = product
-        ? null
-        : {
-            id: `p-${Date.now()}`,
-            name: brand.product,
-            manufacturer: brand.brand,
-            type: brand.type,
-            theoreticalBfPerSet: brand.type === "closed-cell" ? 4000 : 16000,
-            costPerSet: cost * gal || (brand.type === "closed-cell" ? 1500 : 1200),
-            ambientMinF: 40,
-            ambientMaxF: 110,
-            substrateMinF: 40,
-            hoseTempF: brand.type === "closed-cell" ? [125, 135] : [110, 125],
-          };
-      if (newProduct) product = newProduct;
+function AddMaterialSheet({
+  presetBrand,
+  trigger,
+  openSignal,
+}: {
+  presetBrand?: BrandSelection | null;
+  trigger?: React.ReactNode;
+  openSignal?: number;
+}) {
+  const { state, set } = useStore();
+  const isOwner = state.role === "owner" || state.role === "super_admin";
+  const [open, setOpen] = useState(false);
+  const [brand, setBrand] = useState<BrandSelection | null>(presetBrand ?? null);
+  const [lotNumber, setLotNumber] = useState("");
+  const [gallons, setGallons] = useState("110");
+  const [costPerGallon, setCostPerGallon] = useState("");
 
-      const lot: MaterialLot = {
-        id: `m-${Date.now()}`,
-        productId: product!.id,
-        lotNumber: lotNumber.trim(),
-        received: new Date().toISOString(),
-        gallonsRemaining: gal,
-        gallonsTotal: gal,
-        reorderLevel: Math.round(gal * 0.2),
-        costPerGallon: cost || (product!.costPerSet / 110),
-      };
+  // Follow the preset brand from the product finder
+  useEffect(() => {
+    if (presetBrand) setBrand(presetBrand);
+  }, [presetBrand?.brand, presetBrand?.product]);
 
-      set((s) => ({
-        ...s,
-        products: newProduct ? [newProduct, ...s.products] : s.products,
-        materials: [lot, ...s.materials],
-      }));
-      toast.success(`Added lot ${lot.lotNumber} — ${brand.product}`);
-      setOpen(false);
-      setBrand(null);
-      setLotNumber("");
-      setGallons("110");
-      setCostPerGallon("");
+  useEffect(() => {
+    if (openSignal) setOpen(true);
+  }, [openSignal]);
+
+  const spec = brand
+    ? ((state as any).foamSpecs?.[catalogKey(brand.brand, brand.product)] as
+        | { bfPerSet?: number | null; kitGallonsAB?: number | null; ambientMinF?: number | null; ambientMaxF?: number | null; substrateMinF?: number | null }
+        | undefined)
+    : undefined;
+
+  // Prefill kit size from the AI spec sheet once it loads
+  useEffect(() => {
+    if (spec?.kitGallonsAB) setGallons(String(spec.kitGallonsAB));
+  }, [spec?.kitGallonsAB]);
+
+  const save = () => {
+    if (!brand) return toast.error("Pick a foam brand first");
+    const gal = Math.max(1, Number(gallons) || spec?.kitGallonsAB || 110);
+    const cost = Number(costPerGallon) || 0;
+    const lotNo = lotNumber.trim() || autoLot(brand);
+
+    // Ensure product exists in the shared product list
+    let product = state.products.find(
+      (p) => p.name.toLowerCase() === brand.product.toLowerCase() &&
+             p.manufacturer.toLowerCase() === brand.brand.toLowerCase(),
+    );
+    const newProduct: FoamProduct | null = product
+      ? null
+      : {
+          id: `p-${Date.now()}`,
+          name: brand.product,
+          manufacturer: brand.brand,
+          type: brand.type,
+          theoreticalBfPerSet: spec?.bfPerSet ?? (brand.type === "closed-cell" ? 4000 : 16000),
+          costPerSet: cost * gal || (brand.type === "closed-cell" ? 1500 : 1200),
+          ambientMinF: spec?.ambientMinF ?? 40,
+          ambientMaxF: spec?.ambientMaxF ?? 110,
+          substrateMinF: spec?.substrateMinF ?? 40,
+          hoseTempF: brand.type === "closed-cell" ? [125, 135] : [110, 125],
+        };
+    if (newProduct) product = newProduct;
+
+    const lot: MaterialLot = {
+      id: `m-${Date.now()}`,
+      productId: product!.id,
+      lotNumber: lotNo,
+      received: new Date().toISOString(),
+      gallonsRemaining: gal,
+      gallonsTotal: gal,
+      reorderLevel: Math.round(gal * 0.2),
+      costPerGallon: cost || (product!.costPerSet / gal),
     };
 
-    return (
-      <Sheet open={open} onOpenChange={setOpen}>
+    set((s) => ({
+      ...s,
+      products: newProduct ? [newProduct, ...s.products] : s.products,
+      materials: [lot, ...s.materials],
+    }));
+    toast.success(`Added lot ${lot.lotNumber} — ${brand.product}`);
+    setOpen(false);
+    setBrand(presetBrand ?? null);
+    setLotNumber("");
+    setGallons("110");
+    setCostPerGallon("");
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      {trigger !== undefined ? (
+        trigger ? <SheetTrigger asChild>{trigger}</SheetTrigger> : null
+      ) : (
         <SheetTrigger asChild>
           <Button size="sm" className="gap-1"><Plus className="h-4 w-4" /> Add material</Button>
         </SheetTrigger>
-        <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>New material lot</SheetTitle>
-          </SheetHeader>
-          <div className="space-y-4 mt-4">
-            <div className="space-y-1.5">
-              <Label>Brand & product</Label>
-              <BrandCombobox value={brand} onSelect={setBrand} />
-              {brand && !brand.fromCatalog && (
-                <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                  <Badge variant="outline" className="text-[10px]">Custom</Badge>
-                  Not in catalog — AI will still attempt a spec lookup.
-                </div>
-              )}
-            </div>
-
-            {brand && (
-              <FoamSpecCard brand={brand.brand} product={brand.product} />
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Lot number</Label>
-                <Input value={lotNumber} onChange={(e) => setLotNumber(e.target.value)} placeholder="GP-CC20-8842" />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Gallons (A+B)</Label>
-                <Input inputMode="numeric" value={gallons} onChange={(e) => setGallons(e.target.value)} />
-              </div>
-            </div>
-            {isOwner && (
-              <div className="space-y-1.5">
-                <Label>Cost per gallon</Label>
-                <Input inputMode="decimal" value={costPerGallon} onChange={(e) => setCostPerGallon(e.target.value)} placeholder="13.20" />
+      )}
+      <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>New material lot</SheetTitle>
+        </SheetHeader>
+        <div className="space-y-4 mt-4">
+          <div className="space-y-1.5">
+            <Label>Brand & product</Label>
+            <BrandCombobox value={brand} onSelect={setBrand} />
+            {brand && !brand.fromCatalog && (
+              <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                <Badge variant="outline" className="text-[10px]">Custom</Badge>
+                Not in catalog — AI will still attempt a spec lookup.
               </div>
             )}
-            <Button className="w-full" onClick={save}>Save lot</Button>
           </div>
-        </SheetContent>
-      </Sheet>
-    );
-  }
+
+          {brand && (
+            <FoamSpecCard brand={brand.brand} product={brand.product} />
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label>Lot number <span className="text-muted-foreground font-normal">(optional)</span></Label>
+              <Input value={lotNumber} onChange={(e) => setLotNumber(e.target.value)} placeholder={autoLotPlaceholder} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Gallons (A+B)</Label>
+              <Input inputMode="numeric" value={gallons} onChange={(e) => setGallons(e.target.value)} />
+            </div>
+          </div>
+          {isOwner && (
+            <div className="space-y-1.5">
+              <Label>Cost per gallon</Label>
+              <Input inputMode="decimal" value={costPerGallon} onChange={(e) => setCostPerGallon(e.target.value)} placeholder="13.20" />
+            </div>
+          )}
+          <Button className="w-full" onClick={save} disabled={!brand}>
+            {brand ? `Save lot — ${brand.product}` : "Pick a brand to save"}
+          </Button>
+          {!brand && (
+            <p className="text-[11px] text-muted-foreground text-center">
+              Search a brand above, then Save. Lot number auto-generates if you leave it blank.
+            </p>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+const autoLotPlaceholder = "auto-generated";
+
+function ProductFinder() {
+  const [pick, setPick] = useState<BrandSelection | null>(null);
+  const [saveSignal, setSaveSignal] = useState(0);
+  return (
+    <div className="space-y-3">
+      <Card className="p-4 border-primary/40 bg-primary/5 space-y-2">
+        <div className="text-xs font-bold uppercase tracking-wider text-primary">
+          Find any foam on the market
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Type any brand, product, or description. Results come from the catalog plus a live
+          market search, then AI pulls the spec sheet and links the published TDS / SDS.
+        </p>
+        <BrandCombobox value={pick} onSelect={setPick} />
+      </Card>
+      {pick ? (
+        <>
+          <FoamSpecCard brand={pick.brand} product={pick.product} />
+          <Button className="w-full gap-1" onClick={() => setSaveSignal((n) => n + 1)}>
+            <Plus className="h-4 w-4" /> Save {pick.product} to inventory
+          </Button>
+          <AddMaterialSheet presetBrand={pick} trigger={null} openSignal={saveSignal} />
+        </>
+      ) : (
+        <Card className="p-6 border-dashed text-center text-sm text-muted-foreground">
+          Search a product above to pull its data sheet.
+        </Card>
+      )}
+    </div>
+  );
 }
 
 function SpecInline({ brand, product }: { brand: string; product: string }) {
