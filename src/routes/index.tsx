@@ -24,14 +24,14 @@ import {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Overview — Foam Guru" },
-      { name: "description", content: "Today's jobs, live yield, revenue, and alerts for your spray foam crew." },
+      { title: "Foam Guru Pro - Spray Foam Operations Software" },
+      { name: "description", content: "Run spray foam estimates, jobs, crews, material tracking, reporting, and field workflows from one operations dashboard." },
     ],
   }),
   component: Overview,
 });
 
-function Overview() {
+export function Overview() {
   const { state } = useStore();
   const isOwner = state.role === "owner" || state.role === "super_admin";
   const today = state.jobs.filter((j) => sameDay(j.scheduledFor, new Date().toISOString()));
