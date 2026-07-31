@@ -47,7 +47,7 @@ function AuthPage() {
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!alive) return;
-      if (data.session) navigate({ to: "/" });
+      if (data.session) navigate({ to: "/dashboard" });
       else setChecking(false);
     });
     return () => { alive = false; };
@@ -96,7 +96,7 @@ function AuthPage() {
         toast.error("Sign-in did not complete. Please try again.");
         return;
       }
-      navigate({ to: "/", replace: true });
+      navigate({ to: "/dashboard", replace: true });
     } catch (error) {
       toast.error(error instanceof Error && error.message === "AUTH_TIMEOUT"
         ? "Sign-in is taking too long. Check your connection and try again."
@@ -131,7 +131,7 @@ function AuthPage() {
     setBusy(false);
     if (data.session) {
       toast.success("Account created");
-      navigate({ to: "/" });
+      navigate({ to: "/dashboard" });
     } else {
       toast.success("Check your email to confirm your account.");
     }
@@ -159,7 +159,7 @@ function AuthPage() {
     const { data: existing } = await supabase.from("user_roles").select("id").eq("user_id", uid).maybeSingle();
     if (!existing) await assignRoleForEmail(uid, userEmail);
     setBusy(false);
-    navigate({ to: "/" });
+    navigate({ to: "/dashboard" });
   }
 
   if (checking) {
