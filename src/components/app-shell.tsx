@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 
 
 const NAV = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, ownerOnly: false },
+  { to: "/dashboard", label: "Overview", icon: LayoutDashboard, ownerOnly: false },
   { to: "/jobs", label: "Jobs", icon: Briefcase, ownerOnly: false },
   { to: "/calendar", label: "Calendar", icon: Calendar, ownerOnly: false },
   { to: "/field", label: "Field", icon: HardHat, ownerOnly: false },
@@ -94,7 +94,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
         </div>
         <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
           {nav.map((n) => {
-            const active = n.to === "/" ? path === "/" : path.startsWith(n.to);
+            const active = n.to === "/dashboard" ? path === "/dashboard" : path.startsWith(n.to);
             return (
               <Link
                 key={n.to}
@@ -198,7 +198,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-border/60 bg-background/95 backdrop-blur-md">
         <div className="grid grid-cols-5">
           {mobilePrimary.map((n) => {
-            const active = n.to === "/" ? path === "/" : path.startsWith(n.to);
+            const active = n.to === "/dashboard" ? path === "/dashboard" : path.startsWith(n.to);
             return (
               <Link
                 key={n.to}
