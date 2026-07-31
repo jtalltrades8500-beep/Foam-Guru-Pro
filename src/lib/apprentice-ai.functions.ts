@@ -3,9 +3,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { generateText, Output, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
-import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import { foamGuruGatewayOptions, foamGuruModel } from "./ai-gateway.server";
 
-const MODEL = "google/gemini-3.6-flash";
 
 const SYSTEM = `You are the Foam Guru apprentice coach for Bayou Spray Foam Solutions, a Louisiana (climate zone 2/3, hot + humid) spray polyurethane foam contractor.
 
@@ -44,12 +43,10 @@ export const askCoach = createServerFn({ method: "POST" })
     z.object({ question: z.string().min(2), day: DayContext }).parse(input),
   )
   .handler(async ({ data }) => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
-    const gateway = createLovableAiGatewayProvider(key);
-
     const { text } = await generateText({
-      model: gateway(MODEL),
+      model: foamGuruModel(),
+      providerOptions: foamGuruGatewayOptions("academy-coach"),
+      maxOutputTokens: 600,
       system: SYSTEM,
       prompt: `The apprentice is on this training day:\n\n${dayBlock(data.day)}\n\nApprentice question: "${data.question}"\n\nAnswer in under 180 words. Use markdown bullets when listing steps.`,
     });
@@ -60,12 +57,10 @@ export const askCoach = createServerFn({ method: "POST" })
 export const dailyBriefing = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ day: DayContext }).parse(input))
   .handler(async ({ data }) => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
-    const gateway = createLovableAiGatewayProvider(key);
-
     const { text } = await generateText({
-      model: gateway(MODEL),
+      model: foamGuruModel(),
+      providerOptions: foamGuruGatewayOptions("academy-coach"),
+      maxOutputTokens: 600,
       system: SYSTEM,
       prompt: `Write today's briefing for the apprentice.\n\n${dayBlock(data.day)}\n\nFormat with these markdown sections, under 200 words total:\n**What you're learning today** (2-3 sentences)\n**Why it matters on a real job** (2-3 sentences)\n**Watch out for** (3 short bullets of the mistakes rookies make)`,
     });
@@ -98,10 +93,6 @@ export const gradeAnswers = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data }) => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
-    const gateway = createLovableAiGatewayProvider(key);
-
     const prompt = `Grade this apprentice comprehension check.
 
 ${dayBlock(data.day)}
@@ -113,7 +104,9 @@ Grade honestly — this is a safety trade. Pass only if every safety-critical an
 
     try {
       const { output } = await generateText({
-        model: gateway(MODEL),
+        model: foamGuruModel(),
+      providerOptions: foamGuruGatewayOptions("academy-coach"),
+      maxOutputTokens: 600,
         system: SYSTEM,
         prompt,
         output: Output.object({ schema: GradeSchema }),
