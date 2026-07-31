@@ -42,14 +42,25 @@ function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [keepSignedIn, setKeepSignedInState] = useState(true);
 
-  // If already signed in, bounce to dashboard
+  // If already signed in, bounce to dashboard. Never leave this screen
+  // indefinitely blocked if a stale saved session or network request hangs.
   useEffect(() => {
     let alive = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!alive) return;
-      if (data.session) navigate({ to: "/" });
-      else setChecking(false);
-    });
+    void withAuthTimeout(
+      Promise.resolve().then(() => supabase.auth.getSession()),
+      5000,
+    )
+      .then(({ data }) => {
+        if (!alive) return;
+        if (data.session) navigate({ to: "/" });
+        else setChecking(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        // Session restoration only decides whether to redirect. The sign-in
+        // form must remain usable even when that restoration cannot finish.
+        setChecking(false);
+      });
     return () => { alive = false; };
   }, [navigate]);
 
