@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { OwnerOnly } from "@/components/owner-only";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useStore } from "@/lib/store";
 import { PageHeader } from "@/components/page-header";
@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetFooter } from "@/components/ui/sheet";
-import { Plus, Trash2, Send, ArrowRightLeft, Sparkles, Loader2, AlertTriangle } from "lucide-react";
+import { Plus, Trash2, Send, ArrowRightLeft, Sparkles, Loader2, AlertTriangle, Triangle, Zap } from "lucide-react";
 import { boardFeet, fmtMoney, fmtNum } from "@/lib/calc";
 import { toast } from "sonner";
 import type { Estimate } from "@/lib/seed";
@@ -23,9 +23,26 @@ export const Route = createFileRoute("/estimates")({
   component: () => (<OwnerOnly><EstimatesPage /></OwnerOnly>),
 });
 
+const EASY_BID_RATE_KEY = "foamguru-easy-bid-rate";
+
 function EstimatesPage() {
   const { state, set } = useStore();
   const [open, setOpen] = useState(false);
+  const [easySqFt, setEasySqFt] = useState(0);
+  const [easyRate, setEasyRate] = useState(0);
+
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(EASY_BID_RATE_KEY));
+    if (Number.isFinite(saved) && saved >= 0) setEasyRate(saved);
+  }, []);
+
+  function changeEasyRate(rate: number) {
+    const safeRate = Number.isFinite(rate) ? Math.max(0, rate) : 0;
+    setEasyRate(safeRate);
+    localStorage.setItem(EASY_BID_RATE_KEY, String(safeRate));
+  }
+
+  const easyTotal = Math.max(0, easySqFt) * Math.max(0, easyRate);
 
   return (
     <div className="space-y-5">
@@ -39,6 +56,32 @@ function EstimatesPage() {
           </Sheet>
         }
       />
+
+      <Card className="p-4 border-primary/40 bg-primary/5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
+          <div className="flex-1">
+            <div className="flex items-center gap-2 text-sm font-bold">
+              <Zap className="h-4 w-4 text-primary" /> Easy Bid
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">Set your square-foot rate once. After that, enter only the total square footage for an instant bid.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[170px_150px]">
+            <div>
+              <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Total square feet</Label>
+              <Input type="number" min={0} step={1} value={easySqFt || ""} placeholder="2,400" onChange={(e) => setEasySqFt(Number(e.target.value) || 0)} />
+            </div>
+            <div>
+              <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Rate $/sq ft</Label>
+              <Input type="number" min={0} step="0.01" value={easyRate || ""} placeholder="Set rate" onChange={(e) => changeEasyRate(Number(e.target.value) || 0)} />
+            </div>
+          </div>
+          <div className="min-w-40 rounded-lg border border-primary/30 bg-background/60 p-3 text-right">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Easy bid price</div>
+            <div className="text-2xl font-black text-primary">{fmtMoney(easyTotal)}</div>
+            <div className="text-[10px] text-muted-foreground">{fmtNum(easySqFt)} sq ft × {fmtMoney(easyRate)}</div>
+          </div>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {state.estimates.map((e) => {
@@ -73,7 +116,7 @@ function EstimatesPage() {
                           id: `j-${Date.now()}`,
                           code: `JOB-${1100 + Math.floor(Math.random() * 900)}`,
                           customerId: e.customerId, productId: e.productId, address: "TBD", city: "Lafayette, LA",
-                          scope: e.areas.map((a) => `${a.name} ${a.lengthFt}×${a.widthFt} @ ${a.thicknessIn}"`).join(", "),
+                          scope: e.areas.map((a) => `${a.name} ${a.lengthFt}×${a.widthFt} @ ${a.thicknessIn}\"`).join(", "),
                           foamType: state.products.find((p) => p.id === e.productId)?.type ?? "closed-cell",
                           targetThicknessIn: e.areas[0]?.thicknessIn ?? 2,
                           targetBoardFeet: bf, quotedPrice: e.total, status: "scheduled",
@@ -94,6 +137,14 @@ function EstimatesPage() {
   );
 }
 
+type GableInput = {
+  name: string;
+  baseFt: number;
+  heightFt: number;
+  thicknessIn: number;
+  quantity: number;
+};
+
 function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
   const { state } = useStore();
   const hasCustomers = state.customers.length > 0;
@@ -101,6 +152,7 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
   const [productId, setProductId] = useState(state.products[0]?.id ?? "");
 
   const [areas, setAreas] = useState([{ name: "Main area", lengthFt: 40, widthFt: 30, thicknessIn: 2 }]);
+  const [gables, setGables] = useState<GableInput[]>([]);
   const [labor, setLabor] = useState(0.35);
   const [overhead, setOverhead] = useState(10);
   const [margin, setMargin] = useState(22);
@@ -132,7 +184,11 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
   }
 
   const areaRows = areas.map((a) => ({ ...a, bf: boardFeet(a.lengthFt, a.widthFt, a.thicknessIn) }));
-  const bf = areaRows.reduce((s, a) => s + a.bf, 0);
+  const gableRows = gables.map((g) => {
+    const squareFeet = (Math.max(0, g.baseFt) * Math.max(0, g.heightFt) / 2) * Math.max(1, g.quantity);
+    return { ...g, squareFeet, bf: squareFeet * Math.max(0, g.thicknessIn) };
+  });
+  const bf = areaRows.reduce((s, a) => s + a.bf, 0) + gableRows.reduce((s, g) => s + g.bf, 0);
   const product = state.products.find((p) => p.id === productId) ?? state.products[0];
   const bfPerSet = product?.theoreticalBfPerSet ?? 4000;
   const costPerSet = product?.costPerSet ?? 0;
@@ -148,7 +204,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
   const taxAmt = withMargin * (tax / 100);
   const total = withMargin + taxAmt;
   const pctOfTotal = (n: number) => total > 0 ? `${((n / total) * 100).toFixed(1)}%` : "—";
-
 
   return (
     <SheetContent className="w-full sm:max-w-lg overflow-y-auto p-4 sm:p-6">
@@ -223,6 +278,36 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
           </div>
         </div>
 
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <Label className="text-xs flex items-center gap-1.5"><Triangle className="h-3.5 w-3.5" /> Gables</Label>
+              <div className="text-[10px] text-muted-foreground">Triangle area = base width × peak height ÷ 2</div>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setGables((g) => [...g, { name: `Gable ${g.length + 1}`, baseFt: 30, heightFt: 8, thicknessIn: 2, quantity: 2 }])}><Plus className="h-3.5 w-3.5" /> Add gable</Button>
+          </div>
+          <div className="space-y-3">
+            {gables.length === 0 && <div className="rounded-lg border border-dashed border-border/60 p-3 text-xs text-muted-foreground">No gables added.</div>}
+            {gables.map((g, i) => (
+              <div key={i} className="rounded-lg border border-border/50 p-2 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Input value={g.name} placeholder="Gable name" onChange={(e) => setGables((arr) => arr.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+                  <Button size="icon" variant="ghost" className="shrink-0" onClick={() => setGables((arr) => arr.filter((_, j) => j !== i))}><Trash2 className="h-3.5 w-3.5" /></Button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div><Label className="text-[10px] text-muted-foreground">Base width ft</Label><Input type="number" min={0} value={g.baseFt} onChange={(e) => setGables((arr) => arr.map((x, j) => j === i ? { ...x, baseFt: +e.target.value } : x))} /></div>
+                  <div><Label className="text-[10px] text-muted-foreground">Peak height ft</Label><Input type="number" min={0} value={g.heightFt} onChange={(e) => setGables((arr) => arr.map((x, j) => j === i ? { ...x, heightFt: +e.target.value } : x))} /></div>
+                  <div><Label className="text-[10px] text-muted-foreground">Thick in</Label><Input type="number" min={0} value={g.thicknessIn} onChange={(e) => setGables((arr) => arr.map((x, j) => j === i ? { ...x, thicknessIn: +e.target.value } : x))} /></div>
+                  <div><Label className="text-[10px] text-muted-foreground">Quantity</Label><Input type="number" min={1} step={1} value={g.quantity} onChange={(e) => setGables((arr) => arr.map((x, j) => j === i ? { ...x, quantity: Math.max(1, Math.floor(+e.target.value || 1)) } : x))} /></div>
+                </div>
+                <div className="text-right text-[11px] font-mono text-muted-foreground">
+                  {fmtNum(gableRows[i]?.squareFeet ?? 0)} sq ft · {fmtNum(gableRows[i]?.bf ?? 0)} bf
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <NumF label="Labor $/bf" v={labor} step={0.05} onChange={setLabor} />
           <NumF label="OH %" v={overhead} onChange={setOverhead} />
@@ -230,18 +315,22 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
           <NumF label="Tax %" v={tax} step={0.01} onChange={setTax} />
         </div>
 
-
         <Card className="p-4 border-primary/40 bg-primary/5 space-y-3">
           <div className="text-[11px] font-bold uppercase tracking-wider text-primary">Calculation Audit</div>
 
-          {/* Per-area board feet */}
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">1. Board feet · L × W × T</div>
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">1. Board feet · Areas + gables</div>
             <div className="space-y-0.5 text-xs font-mono">
               {areaRows.map((a, i) => (
-                <div key={i} className="flex justify-between">
-                  <span className="text-muted-foreground truncate pr-2">{a.name}: {a.lengthFt}×{a.widthFt}×{a.thicknessIn}"</span>
+                <div key={`area-${i}`} className="flex justify-between">
+                  <span className="text-muted-foreground truncate pr-2">{a.name}: {a.lengthFt}×{a.widthFt}×{a.thicknessIn}\"</span>
                   <span>{fmtNum(a.bf)} bf</span>
+                </div>
+              ))}
+              {gableRows.map((g, i) => (
+                <div key={`gable-${i}`} className="flex justify-between">
+                  <span className="text-muted-foreground truncate pr-2">{g.name}: ({g.baseFt}×{g.heightFt}÷2) × {g.quantity} × {g.thicknessIn}\"</span>
+                  <span>{fmtNum(g.bf)} bf</span>
                 </div>
               ))}
               <div className="flex justify-between font-bold pt-1 border-t border-primary/20">
@@ -250,7 +339,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
             </div>
           </div>
 
-          {/* Materials */}
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">2. Materials</div>
             <div className="space-y-0.5 text-xs font-mono">
@@ -261,7 +349,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
             </div>
           </div>
 
-          {/* Labor */}
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">3. Labor</div>
             <div className="space-y-0.5 text-xs font-mono">
@@ -270,7 +357,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
             </div>
           </div>
 
-          {/* Overhead */}
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">4. Overhead ({overhead}% of direct cost)</div>
             <div className="space-y-0.5 text-xs font-mono">
@@ -280,7 +366,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
             </div>
           </div>
 
-          {/* Margin */}
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">5. Margin ({margin}% gross, markup method)</div>
             <div className="space-y-0.5 text-xs font-mono">
@@ -290,7 +375,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
             </div>
           </div>
 
-          {/* Tax */}
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">6. Tax ({tax}%)</div>
             <div className="space-y-0.5 text-xs font-mono">
@@ -298,7 +382,6 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
             </div>
           </div>
 
-          {/* Totals + share */}
           <div className="pt-2 border-t border-primary/30 space-y-1 text-xs font-mono">
             <div className="flex justify-between text-muted-foreground"><span>Material share</span><span>{pctOfTotal(materialCost)}</span></div>
             <div className="flex justify-between text-muted-foreground"><span>Labor share</span><span>{pctOfTotal(laborCost)}</span></div>
@@ -320,12 +403,19 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
   );
 
   function makeEstimate(status: Estimate["status"]): Estimate {
+    const savedGables = gables.map((g) => ({
+      name: `${g.name} (gable ${g.baseFt}×${g.heightFt} ft, qty ${g.quantity})`,
+      lengthFt: Math.max(0, g.baseFt),
+      widthFt: (Math.max(0, g.heightFt) / 2) * Math.max(1, g.quantity),
+      thicknessIn: Math.max(0, g.thicknessIn),
+    }));
+
     return {
       id: `es-${Date.now()}`,
       code: `EST-${2213 + Math.floor(Math.random() * 900)}`,
       customerId, productId,
       createdAt: new Date().toISOString(),
-      status, areas,
+      status, areas: [...areas, ...savedGables],
       laborRatePerBf: labor, overheadPct: overhead, marginPct: margin, taxPct: tax,
       total: Math.round(total),
     };
