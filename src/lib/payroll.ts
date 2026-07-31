@@ -26,11 +26,17 @@ export function sessionHours(s: SessionLog): number {
   return Math.max(0, ms / 36e5);
 }
 
+function localDayKey(value: string): string {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
 export type EmployeePay = {
   employee: Employee;
   hours: number;
   regularHours: number;
   overtimeHours: number;
+  daysWorked: number;
   gross: number;
   sessionCount: number;
 };
@@ -49,10 +55,25 @@ export function computeWeeklyPay(
       return t >= s && t < e;
     });
     const hours = wk.reduce((sum, x) => sum + sessionHours(x), 0);
+    const daysWorked = new Set(wk.map((x) => localDayKey(x.startedAt))).size;
+
     if (emp.payType === "salary") {
       const weekly = (emp.annualSalary ?? 0) / 52;
-      return { employee: emp, hours, regularHours: hours, overtimeHours: 0, gross: weekly, sessionCount: wk.length };
+      return { employee: emp, hours, regularHours: hours, overtimeHours: 0, daysWorked, gross: weekly, sessionCount: wk.length };
     }
+
+    if (emp.payType === "daily") {
+      return {
+        employee: emp,
+        hours,
+        regularHours: hours,
+        overtimeHours: 0,
+        daysWorked,
+        gross: daysWorked * (emp.dailyRate ?? 0),
+        sessionCount: wk.length,
+      };
+    }
+
     const reg = Math.min(40, hours);
     const ot = Math.max(0, hours - 40);
     const rate = emp.hourlyRate ?? 0;
@@ -62,6 +83,7 @@ export function computeWeeklyPay(
       hours,
       regularHours: reg,
       overtimeHours: ot,
+      daysWorked,
       gross: reg * rate + ot * otRate,
       sessionCount: wk.length,
     };
