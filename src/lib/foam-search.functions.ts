@@ -1,8 +1,8 @@
 // Server function: market-wide spray foam product search. Returns real
 // manufacturer products matching a free-text query (any brand on the market),
-// not just the local seed catalog.
+// not just the local seed catalog. Uses Vercel AI Gateway on the server.
 import { createServerFn } from "@tanstack/react-start";
-import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import { foamGuruGatewayOptions, foamGuruModel } from "./ai-gateway.server";
 import { generateText } from "ai";
 import { parseJsonLoose } from "./json-parse";
 import { z } from "zod";
@@ -32,12 +32,6 @@ export type MarketProduct = {
 export const searchFoamProducts = createServerFn({ method: "POST" })
   .inputValidator((raw: unknown) => InputSchema.parse(raw))
   .handler(async ({ data }): Promise<MarketProduct[]> => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
-
-    const gateway = createLovableAiGatewayProvider(key);
-    const model = gateway("google/gemini-3.6-flash");
-
     const prompt = `You are a spray polyurethane foam (SPF) product database for a US insulation contractor.
 
 Search query: "${data.query}"
@@ -52,7 +46,9 @@ Rules:
 - If nothing matches, return an empty list.`;
 
     const { text } = await generateText({
-      model,
+      model: foamGuruModel(),
+      providerOptions: foamGuruGatewayOptions("product-search"),
+      maxOutputTokens: 650,
       prompt: `${prompt}
 
 Respond with JSON only, no prose: {"products":[{"brand":"","product":"","type":"closed-cell","summary":"","manufacturerSite":null}]}`,
