@@ -1,8 +1,8 @@
 // Server function: AI lookup of a spray-foam product's technical data sheet
-// (TDS) values via Lovable AI Gateway. Returns a structured spec sheet the
+// (TDS) values via Vercel AI Gateway. Returns a structured spec sheet the
 // Materials UI displays and the app caches.
 import { createServerFn } from "@tanstack/react-start";
-import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import { foamGuruGatewayOptions, foamGuruModel } from "./ai-gateway.server";
 import { generateText } from "ai";
 import { parseJsonLoose } from "./json-parse";
 import { z } from "zod";
@@ -87,12 +87,6 @@ const SpecSchema = z.object({
 export const lookupFoamSpecs = createServerFn({ method: "POST" })
   .inputValidator((raw: unknown) => InputSchema.parse(raw))
   .handler(async ({ data }): Promise<FoamSpec> => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
-
-    const gateway = createLovableAiGatewayProvider(key);
-    const model = gateway("google/gemini-3.6-flash");
-
     const prompt = `Look up the manufacturer technical data sheet (TDS) for this spray polyurethane foam product and return the key values.
 
 Brand: ${data.brand}
@@ -122,7 +116,9 @@ Units:
 - documents: up to 5 published document links for THIS product — technical data sheet (TDS), safety data sheets (SDS A-side and B-side), ICC-ES / code evaluation report, installation guide. kind must be one of "TDS", "SDS", "Code report", "Install guide", "Other". Use full https URLs on the manufacturer's own domain. Omit any link you are not confident exists — an empty list is better than a wrong URL.`;
 
     const { text } = await generateText({
-      model,
+      model: foamGuruModel(),
+      providerOptions: foamGuruGatewayOptions("foam-spec-lookup"),
+      maxOutputTokens: 900,
       prompt: `${prompt}
 
 Respond with JSON only (no prose, no markdown fence) matching these keys: type, densityLb, rValuePerInch, bfPerSet, kitGallonsAB, mixRatio, hoseTempF, barrelTempF, aHeaterF, bHeaterF, pressurePsi, pressureImbalanceMaxPsi, minPassInches, maxPassInches, passCoolMinutes, substrateMinF, ambientMinF, ambientMaxF, fireRating, vocContent, shelfLifeMonths, tackFreeMinutes, primaryUses (array of strings), notes, manufacturerSite, documents (array of {label, kind, url}). Use null for unknown values.`,
