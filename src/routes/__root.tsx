@@ -11,6 +11,7 @@ import { StoreProvider, useStore } from "@/lib/store";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
+import { PublicLanding } from "@/components/public-landing";
 import { supabase } from "@/integrations/supabase/client";
 import { claimMyRole } from "@/lib/allowlist.functions";
 import { enforceSessionPersistence } from "@/lib/session-persistence";
@@ -23,7 +24,7 @@ function NotFoundComponent() {
         <h1 className="text-7xl font-black text-primary">404</h1>
         <h2 className="mt-4 text-xl font-semibold">Not found</h2>
         <p className="mt-2 text-sm text-muted-foreground">This route isn't part of Foam Guru.</p>
-        <a href="/" className="mt-6 inline-flex items-center rounded-md gradient-primary text-primary-foreground px-4 py-2 text-sm font-semibold">Back to dashboard</a>
+        <a href="/dashboard" className="mt-6 inline-flex items-center rounded-md gradient-primary text-primary-foreground px-4 py-2 text-sm font-semibold">Back to dashboard</a>
       </div>
     </div>
   );
@@ -39,7 +40,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
         <p className="mt-2 text-sm text-muted-foreground">Try again or head back to the dashboard.</p>
         <div className="mt-6 flex justify-center gap-2">
           <button onClick={() => { router.invalidate(); reset(); }} className="rounded-md gradient-primary text-primary-foreground px-4 py-2 text-sm font-semibold">Try again</button>
-          <a href="/" className="rounded-md border border-border px-4 py-2 text-sm">Dashboard</a>
+          <a href="/dashboard" className="rounded-md border border-border px-4 py-2 text-sm">Dashboard</a>
         </div>
       </div>
     </div>
@@ -51,15 +52,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "Overview — Foam Guru" },
-      { name: "description", content: "Today's jobs, live yield, revenue, and alerts for your spray foam crew." },
+      { title: "Foam Guru Pro - Spray Foam Operations Software" },
+      { name: "description", content: "Run spray foam estimates, jobs, crews, material tracking, reporting, and field workflows from one operations dashboard." },
       { name: "theme-color", content: "#0e1626" },
-      { property: "og:title", content: "Overview — Foam Guru" },
-      { property: "og:description", content: "Today's jobs, live yield, revenue, and alerts for your spray foam crew." },
+      { property: "og:title", content: "Foam Guru Pro" },
+      { property: "og:description", content: "Spray foam operations software for estimates, jobs, crews, materials, reporting, and field workflows." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: "Overview — Foam Guru" },
-      { name: "twitter:description", content: "Today's jobs, live yield, revenue, and alerts for your spray foam crew." },
+      { name: "twitter:title", content: "Foam Guru Pro" },
+      { name: "twitter:description", content: "Spray foam operations software for estimates, jobs, crews, materials, reporting, and field workflows." },
       { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ea27f6b0-eb27-4d98-bba2-3a28302221e2/id-preview-a8fa1f32--0f67eb83-f913-4550-9b7b-a8662ca0f2b2.lovable.app-1784455740864.png" },
       { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ea27f6b0-eb27-4d98-bba2-3a28302221e2/id-preview-a8fa1f32--0f67eb83-f913-4550-9b7b-a8662ca0f2b2.lovable.app-1784455740864.png" },
     ],
@@ -85,6 +86,17 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+
+  if (path === "/") {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <PublicLanding />
+        <Toaster richColors position="top-right" />
+      </QueryClientProvider>
+    );
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <StoreProvider>
@@ -186,7 +198,7 @@ function AuthGate({ children }: { children: ReactNode }) {
     if (phase === "anon" && !isPublic) {
       router.navigate({ to: "/auth" });
     } else if (phase === "authed" && path === "/auth") {
-      router.navigate({ to: "/" });
+      router.navigate({ to: "/dashboard" });
     }
   }, [phase, path, router]);
 
