@@ -1,11 +1,11 @@
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Briefcase, HardHat, FileText, Users, Package,
-  Building2, BarChart3, MessagesSquare, Settings, Shield, Bell, DollarSign, Calendar, LogOut, UserSquare2, MoreHorizontal,
+  Building2, BarChart3, MessagesSquare, Settings, Shield, Bell, DollarSign, Calendar, LogOut, UserSquare2, MoreHorizontal, GraduationCap,
 } from "lucide-react";
 import { buildReminders } from "@/lib/reminders";
 import { useState } from "react";
-import { useStore } from "@/lib/store";
+import { useStore, type Role } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { FoamGuruBubble } from "@/components/foam-guru-bubble";
 import { supabase } from "@/integrations/supabase/client";
@@ -31,24 +31,28 @@ const NAV = [
   { to: "/reports", label: "Reports", icon: BarChart3, ownerOnly: true },
   { to: "/profit", label: "Profit", icon: DollarSign, ownerOnly: true },
   { to: "/ai", label: "Foam Guru AI", icon: MessagesSquare, ownerOnly: false },
+  { to: "/training", label: "Academy", icon: GraduationCap, ownerOnly: false },
   { to: "/reminders", label: "Reminders", icon: Bell, ownerOnly: false },
   { to: "/settings", label: "Settings", icon: Settings, ownerOnly: true },
 ];
 
 
-function roleLabel(r: "super_admin" | "owner" | "field") {
+function roleLabel(r: Role) {
   if (r === "super_admin") return "Super Admin";
   if (r === "owner") return "Owner / Office";
+  if (r === "apprentice") return "Apprentice";
   return "Field Tech";
 }
-function roleInitials(r: "super_admin" | "owner" | "field") {
+function roleInitials(r: Role) {
   if (r === "super_admin") return "SA";
   if (r === "owner") return "OW";
+  if (r === "apprentice") return "AP";
   return "FT";
 }
-function roleBadgeClass(r: "super_admin" | "owner" | "field") {
+function roleBadgeClass(r: Role) {
   if (r === "super_admin") return "bg-primary/20 text-primary";
   if (r === "owner") return "bg-secondary/20 text-secondary";
+  if (r === "apprentice") return "bg-caution/20 text-caution";
   return "bg-accent text-foreground";
 }
 
@@ -69,6 +73,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
   const reminders = buildReminders({
     jobs: state.jobs, equipment: state.equipment, materials: state.materials,
     products: state.products, customers: state.customers, crew: state.crew,
+    employees: state.employees, apprenticeProgress: state.apprenticeProgress,
   });
   const urgentCount = reminders.filter((r) => r.severity !== "info").length;
   const isSuperAdmin = state.actualRole === "super_admin";
@@ -169,6 +174,9 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => set((s) => ({ ...s, role: "field" }))}>
                       <HardHat className="h-4 w-4" /> Field Tech view
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => set((s) => ({ ...s, role: "apprentice" }))}>
+                      <GraduationCap className="h-4 w-4" /> Apprentice view
                     </DropdownMenuItem>
                   </>
                 )}

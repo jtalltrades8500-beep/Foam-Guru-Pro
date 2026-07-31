@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { buildReminders, type Reminder, type ReminderSeverity } from "@/lib/reminders";
-import { Bell, Briefcase, Wrench, Package, AlertTriangle, Users, Clock } from "lucide-react";
+import { Bell, Briefcase, Wrench, Package, AlertTriangle, Users, Clock, GraduationCap } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/reminders")({
@@ -19,6 +19,10 @@ const KIND_ICON = {
   material_stale: Clock,
   job_attention: AlertTriangle,
   crew_inactive: Users,
+  apprentice_day: GraduationCap,
+  apprentice_stalled: AlertTriangle,
+  apprentice_check: GraduationCap,
+  apprentice_retention: GraduationCap,
 } as const;
 
 const SEV_STYLE: Record<ReminderSeverity, { chip: string; dot: string; label: string }> = {
@@ -36,12 +40,15 @@ function RemindersPage() {
     products: state.products,
     customers: state.customers,
     crew: state.crew,
+    employees: state.employees,
+    apprenticeProgress: state.apprenticeProgress,
   });
 
   const groups: Array<{ key: string; label: string; items: Reminder[] }> = [
     { key: "job", label: "Upcoming Jobs", items: reminders.filter((r) => r.kind === "upcoming_job" || r.kind === "job_attention") },
     { key: "eq", label: "Equipment Maintenance", items: reminders.filter((r) => r.kind === "equipment_service") },
     { key: "mat", label: "Materials", items: reminders.filter((r) => r.kind === "material_low" || r.kind === "material_stale") },
+    { key: "ap", label: "Apprenticeship", items: reminders.filter((r) => r.kind.startsWith("apprentice")) },
     { key: "crew", label: "Crew", items: reminders.filter((r) => r.kind === "crew_inactive") },
   ];
 

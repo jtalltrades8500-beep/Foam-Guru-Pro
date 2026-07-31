@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { OwnerOnly } from "@/components/owner-only";
+import { FinancialsSettings } from "@/components/financials-settings";
+
 import { useStore } from "@/lib/store";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -39,6 +41,9 @@ function SettingsPage() {
           <div><Label className="text-xs">HQ city</Label><Input defaultValue="Lafayette, LA" /></div>
         </div>
       </Card>
+
+      <FinancialsSettings />
+
 
       <Card className="p-5 border-border/50">
         <h3 className="font-bold mb-3">Readiness thresholds</h3>

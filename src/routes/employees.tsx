@@ -5,6 +5,7 @@ import { OwnerOnly } from "@/components/owner-only";
 import { PageHeader } from "@/components/page-header";
 import { useStore, type Employee, type CompanyProfile } from "@/lib/store";
 import { computeWeeklyPay, fmtWeekRange, startOfWeek } from "@/lib/payroll";
+import { programProgress, currentDayNumber } from "@/lib/apprentice";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -180,6 +181,7 @@ function Roster() {
   async function save() {
     if (!editing) return;
     if (!editing.name.trim()) { toast.error("Name required"); return; }
+    if (editing.payType === "daily" && (editing.dailyRate ?? 0) < 0) { toast.error("Day rate must be >= 0"); return; }
     if (editing.payType === "hourly" && (editing.hourlyRate ?? 0) < 0) { toast.error("Rate must be >= 0"); return; }
     const isNew = !state.employees.some((x) => x.id === editing.id);
     setSaving(true);
@@ -253,7 +255,19 @@ function Roster() {
                   </div>
                   <div className="min-w-0">
                     <div className="font-bold truncate">{e.name}</div>
-                    <div className="text-xs text-muted-foreground">{e.role}{e.hireDate ? ` · since ${e.hireDate}` : ""}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {e.role}{e.hireDate ? ` · since ${e.hireDate}` : ""}
+                      {state.apprenticeProgress?.[e.id] && (() => {
+                        const rec = state.apprenticeProgress[e.id];
+                        const p = programProgress(rec);
+                        const dnum = currentDayNumber(rec);
+                        return (
+                          <span className="ml-1 text-primary">
+                            · {rec.signedOffAt ? "Graduated" : `Day ${dnum ?? 1}/10 · ${p.pct}%`}
+                          </span>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </div>
                 <Badge variant={e.active ? "default" : "outline"} className={e.active ? "bg-ready/15 text-ready border-ready/30" : ""}>
@@ -266,7 +280,9 @@ function Roster() {
                   <div className="font-bold">
                     {e.payType === "hourly"
                       ? `${fmtMoney(e.hourlyRate ?? 0)}/hr`
-                      : `${fmtMoney(e.annualSalary ?? 0)}/yr`}
+                      : e.payType === "daily"
+                        ? `${fmtMoney(e.dailyRate ?? 0)}/day`
+                        : `${fmtMoney(e.annualSalary ?? 0)}/yr`}
                   </div>
                 </div>
                 <div className="rounded-lg bg-surface-2 border border-border/50 p-2">
@@ -298,7 +314,7 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
           <Select value={v.role} onValueChange={(r) => up({ role: r as Employee["role"] })}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {["Owner", "Sprayer", "Helper", "Foreman", "Office", "Other"].map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+              {["Owner", "Sprayer", "Helper", "Foreman", "Apprentice", "Office", "Other"].map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
@@ -319,6 +335,7 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
             <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="hourly">Hourly</SelectItem>
+              <SelectItem value="daily">Daily</SelectItem>
               <SelectItem value="salary">Salary</SelectItem>
             </SelectContent>
           </Select>
@@ -337,6 +354,13 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
                 value={v.overtimeRate ?? ""}
                 onChange={(e) => up({ overtimeRate: e.target.value === "" ? undefined : parseFloat(e.target.value) })} />
             </div>
+          </div>
+        ) : v.payType === "daily" ? (
+          <div>
+            <Label>Day rate ($ per day worked)</Label>
+            <Input type="number" step="5" min={0} value={v.dailyRate ?? 0}
+              onChange={(e) => up({ dailyRate: parseFloat(e.target.value) || 0 })} />
+            <p className="text-[11px] text-muted-foreground mt-1">Paid per distinct day with a logged session — no overtime.</p>
           </div>
         ) : (
           <div>
@@ -424,7 +448,9 @@ function Payroll() {
               <div className="text-right font-mono text-xs">
                 {r.employee.payType === "hourly"
                   ? `${fmtMoney(r.employee.hourlyRate ?? 0)}/h`
-                  : `${fmtMoney((r.employee.annualSalary ?? 0) / 52)}/wk`}
+                  : r.employee.payType === "daily"
+                    ? `${fmtMoney(r.employee.dailyRate ?? 0)}/day × ${r.daysWorked ?? 0}d`
+                    : `${fmtMoney((r.employee.annualSalary ?? 0) / 52)}/wk`}
               </div>
               <div className="text-right font-black text-primary">{fmtMoney(r.gross)}</div>
             </div>

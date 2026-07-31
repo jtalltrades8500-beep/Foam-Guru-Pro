@@ -5,6 +5,12 @@ import type { AppState, Employee } from "./store";
 import type { Job, Customer, CrewMember, MaterialLot, Estimate } from "./seed";
 import { searchCatalog, catalogKey } from "./foam-catalog";
 import { lookupFoamSpecs } from "./foam-specs.functions";
+import { financialsOf, laborRateFor, jobFees, applyMinimum } from "./calc";
+import {
+  APPRENTICE_PROGRAM, EMPTY_APPRENTICE_RECORD, programProgress, currentDayNumber,
+  isDayTasksComplete, targetEndDate, type ApprenticeRecord,
+} from "./apprentice";
+
 
 
 
@@ -294,8 +300,9 @@ export async function runTool(
         phone: args.phone ? String(args.phone) : undefined,
         email: args.email ? String(args.email) : undefined,
         active: true,
-        payType: (args.payType as "hourly" | "salary") ?? "hourly",
+        payType: (args.payType as "hourly" | "daily" | "salary") ?? "hourly",
         hourlyRate: typeof args.hourlyRate === "number" ? args.hourlyRate : undefined,
+        dailyRate: typeof args.dailyRate === "number" ? args.dailyRate : undefined,
         annualSalary: typeof args.annualSalary === "number" ? args.annualSalary : undefined,
         notes: args.notes ? String(args.notes) : undefined,
       };
@@ -376,16 +383,18 @@ export async function runTool(
       const product = state.products.find((p) => p.type === foamType) ?? state.products[0];
       const areas = (args.areas as { name: string; lengthFt: number; widthFt: number; thicknessIn: number }[]) ?? [];
       const totalBf = areas.reduce((a, x) => a + x.lengthFt * x.widthFt * x.thicknessIn, 0);
-      const laborRate = typeof args.laborRatePerBf === "number" ? args.laborRatePerBf : 0.35;
-      const overheadPct = typeof args.overheadPct === "number" ? args.overheadPct : 10;
-      const marginPct = typeof args.marginPct === "number" ? args.marginPct : 25;
-      const taxPct = typeof args.taxPct === "number" ? args.taxPct : 9.45;
+      const fin = financialsOf(state.settings?.financials);
+      const laborRate = typeof args.laborRatePerBf === "number" ? args.laborRatePerBf : laborRateFor(fin, foamType);
+      const overheadPct = typeof args.overheadPct === "number" ? args.overheadPct : fin.overheadPct;
+      const marginPct = typeof args.marginPct === "number" ? args.marginPct : fin.marginPct;
+      const taxPct = typeof args.taxPct === "number" ? args.taxPct : fin.taxPct;
       const material = (totalBf / (product?.theoreticalBfPerSet ?? 4000)) * (product?.costPerSet ?? 1450);
       const labor = totalBf * laborRate;
-      const overhead = (material + labor) * (overheadPct / 100);
-      const subtotal = material + labor + overhead;
+      const overhead = (material + labor + jobFees(fin)) * (overheadPct / 100);
+      const subtotal = material + labor + jobFees(fin) + overhead;
       const withMargin = subtotal / (1 - marginPct / 100);
-      const total = Math.round(withMargin * (1 + taxPct / 100));
+      const total = Math.round(applyMinimum(withMargin * (1 + taxPct / 100), fin));
+
       const code = `EST-${(state.estimates.length + 1001).toString()}`;
       const estimate: Estimate = {
         id: `e-${Date.now()}`, code, customerId: customer.id,
@@ -430,6 +439,82 @@ export async function runTool(
       }
       if (typeof window !== "undefined") window.open(url, "_blank", "noopener");
       return { ok: true, message: `Opened printable ${kind.replace("_", " ")}.`, data: { url } };
+    }
+
+    case "start_apprenticeship": {
+      const q = String(args.employeeName ?? "").toLowerCase().trim();
+      let emp = state.employees.find((e) => e.name.toLowerCase().includes(q));
+      const startDate = String(args.startDate ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
+      if (!emp) {
+        const created: Employee = {
+          id: `emp-${Date.now()}`,
+          name: String(args.employeeName ?? "New apprentice"),
+          role: "Apprentice", payType: "hourly", payRate: 0, active: true,
+          hireDate: startDate, phone: "", email: "", notes: "",
+        } as Employee;
+        emp = created;
+        set((s) => ({ ...s, employees: [created, ...s.employees] }));
+      } else {
+        const id = emp.id;
+        set((s) => ({ ...s, employees: s.employees.map((e) => (e.id === id ? { ...e, role: "Apprentice" } : e)) }));
+      }
+      const empId = emp.id;
+      const rec: ApprenticeRecord = { ...EMPTY_APPRENTICE_RECORD, startDate };
+      set((s) => ({ ...s, apprenticeProgress: { ...s.apprenticeProgress, [empId]: { ...rec, ...(s.apprenticeProgress?.[empId] ?? {}), startDate } } }));
+      return {
+        ok: true,
+        message: `${emp.name} started the 2-week apprenticeship on ${startDate}. Target graduation ${targetEndDate(startDate)}. Day 1: ${APPRENTICE_PROGRAM[0].title}.`,
+        data: { employeeId: empId, startDate },
+      };
+    }
+
+    case "apprentice_status": {
+      const q = String(args.employeeName ?? "").toLowerCase().trim();
+      const entries = Object.entries(state.apprenticeProgress ?? {}).filter(([id]) => {
+        if (!q) return true;
+        const e = state.employees.find((x) => x.id === id);
+        return e ? e.name.toLowerCase().includes(q) : false;
+      });
+      if (entries.length === 0) return { ok: true, message: q ? `No apprenticeship record for "${args.employeeName}".` : "No one is currently in the apprenticeship program." };
+      const lines = entries.map(([id, rec]) => {
+        const name = state.employees.find((e) => e.id === id)?.name ?? "Apprentice";
+        if (rec.signedOffAt) return `${name}: graduated ${rec.signedOffAt.slice(0, 10)}.`;
+        const p = programProgress(rec);
+        const dayNum = currentDayNumber(rec) ?? 1;
+        const day = APPRENTICE_PROGRAM.find((d) => d.day === dayNum)!;
+        const open = day.tasks.filter((tk) => !rec.tasks?.[tk.id]).map((tk) => tk.label);
+        const check = rec.aiChecks?.[day.id]?.passed ? "AI check passed" : "AI check pending";
+        return `${name}: Day ${dayNum}/10 (${day.title}) — ${p.pct}% overall, ${check}.${open.length ? ` Open: ${open.join("; ")}.` : ""}`;
+      });
+      return { ok: true, message: lines.join("\n"), data: { count: entries.length } };
+    }
+
+    case "complete_apprentice_task": {
+      const q = String(args.employeeName ?? "").toLowerCase().trim();
+      const emp = state.employees.find((e) => e.name.toLowerCase().includes(q));
+      if (!emp) return { ok: false, needsClarification: `No employee matches "${args.employeeName}".` };
+      const rec = state.apprenticeProgress?.[emp.id];
+      if (!rec?.startDate) return { ok: false, needsClarification: `${emp.name} hasn't started the apprenticeship yet. Want me to enroll them?` };
+      const dayNum = Number(args.day);
+      const day = APPRENTICE_PROGRAM.find((d) => d.day === dayNum);
+      if (!day) return { ok: false, needsClarification: `Day must be 1-10.` };
+      const label = args.taskLabel ? String(args.taskLabel).toLowerCase() : "";
+      const targets = label ? day.tasks.filter((tk) => tk.label.toLowerCase().includes(label)) : day.tasks;
+      if (targets.length === 0) return { ok: false, needsClarification: `No Day ${dayNum} task matches "${args.taskLabel}".` };
+      const empId = emp.id;
+      set((s) => {
+        const cur = s.apprenticeProgress?.[empId] ?? EMPTY_APPRENTICE_RECORD;
+        const tasks = { ...cur.tasks };
+        for (const tk of targets) tasks[tk.id] = true;
+        return { ...s, apprenticeProgress: { ...s.apprenticeProgress, [empId]: { ...cur, tasks } } };
+      });
+      const after: ApprenticeRecord = { ...rec, tasks: { ...rec.tasks, ...Object.fromEntries(targets.map((tk) => [tk.id, true])) } };
+      const done = isDayTasksComplete(day, after);
+      return {
+        ok: true,
+        message: `Checked off ${targets.length} task${targets.length > 1 ? "s" : ""} on Day ${dayNum} for ${emp.name}.${done ? " Day tasks complete — run the AI comprehension check next." : ""}`,
+        data: { employeeId: empId, day: dayNum },
+      };
     }
 
     default:

@@ -5,11 +5,15 @@ import {
   type Equipment, type Job, type Estimate,
 } from "./seed";
 import { supabase } from "@/integrations/supabase/client";
+import { DEFAULT_FINANCIALS, financialsOf, type CompanyFinancials } from "./calc";
+import { seedAcademy, type TrainingModule } from "./academy";
+import type { ApprenticeRecord } from "./apprentice";
 
 
 
 
-export type Role = "super_admin" | "owner" | "field";
+
+export type Role = "super_admin" | "owner" | "field" | "apprentice";
 
 export type SessionLog = {
   id: string;
@@ -29,13 +33,14 @@ export type ChatMsg = { id: string; role: "user" | "assistant"; content: string;
 export type Employee = {
   id: string;
   name: string;
-  role: "Owner" | "Sprayer" | "Helper" | "Foreman" | "Office" | "Other";
+  role: "Owner" | "Sprayer" | "Helper" | "Foreman" | "Apprentice" | "Office" | "Other";
   phone?: string;
   email?: string;
   hireDate?: string;
   active: boolean;
-  payType: "hourly" | "salary";
+  payType: "hourly" | "daily" | "salary";
   hourlyRate?: number;
+  dailyRate?: number;
   overtimeRate?: number;
   annualSalary?: number;
   notes?: string;
@@ -75,10 +80,16 @@ export type AppState = {
   activeSession?: SessionLog;
   sessions: SessionLog[];
   chat: ChatMsg[];
+  training: TrainingModule[];
+  trainingProgress: Record<string, boolean>;
+  apprenticeProgress: Record<string, ApprenticeRecord>;
+
   settings: {
     thresholds: { dewPointSpreadF: number; pressureDeltaPsi: number; hoseDeltaF: number };
     notifications: { lowMaterial: boolean; readinessFail: boolean; estimateFollowup: boolean };
+    financials: CompanyFinancials;
   };
+
 };
 
 const KEY = "foamguru-state-v3";
@@ -124,14 +135,30 @@ const defaultState: AppState = {
 
   sessions: [],
   chat: [],
+  training: seedAcademy(),
+  trainingProgress: {},
+  apprenticeProgress: {},
   settings: {
     thresholds: { dewPointSpreadF: 5, pressureDeltaPsi: 200, hoseDeltaF: 10 },
     notifications: { lowMaterial: true, readinessFail: true, estimateFollowup: true },
+    financials: DEFAULT_FINANCIALS,
   },
+
 };
 
 
+function normalizeSettings(s?: Partial<AppState["settings"]> | null): AppState["settings"] {
+  return {
+    ...defaultState.settings,
+    ...(s ?? {}),
+    thresholds: { ...defaultState.settings.thresholds, ...(s?.thresholds ?? {}) },
+    notifications: { ...defaultState.settings.notifications, ...(s?.notifications ?? {}) },
+    financials: financialsOf(s?.financials),
+  };
+}
+
 function load(): AppState {
+
   if (typeof window === "undefined") return defaultState;
   try {
     const raw = localStorage.getItem(KEY);
@@ -159,7 +186,12 @@ function load(): AppState {
       );
     }
 
+    merged.settings = normalizeSettings(merged.settings);
+    if (!merged.training?.length) merged.training = seedAcademy();
+    if (!merged.trainingProgress) merged.trainingProgress = {};
+    if (!merged.apprenticeProgress) merged.apprenticeProgress = {};
     return merged;
+
   } catch {
     return defaultState;
   }
@@ -177,7 +209,8 @@ const StoreContext = createContext<Ctx | null>(null);
 // Fields that are shared across the whole company (synced via Supabase).
 const SHARED_KEYS: (keyof AppState)[] = [
   "companyName", "company", "jobs", "customers", "crew", "employees",
-  "products", "materials", "equipment", "estimates", "sessions", "settings",
+  "products", "materials", "equipment", "estimates", "sessions", "settings", "training",
+  "apprenticeProgress",
 ];
 
 function pickShared(s: AppState): Partial<AppState> {
@@ -198,7 +231,11 @@ function mergeShared(local: AppState, remote: Partial<AppState>): AppState {
         : e,
     );
   }
+  merged.settings = normalizeSettings(merged.settings);
+  if (!merged.training?.length) merged.training = seedAcademy();
+  if (!merged.apprenticeProgress) merged.apprenticeProgress = {};
   return merged;
+
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -284,3 +321,9 @@ export function useHydrated() {
   return h;
 }
 
+
+/** Company financial defaults (owner-entered) with safe fallbacks. */
+export function useFinancials(): CompanyFinancials {
+  const { state } = useStore();
+  return financialsOf(state.settings?.financials);
+}

@@ -89,3 +89,106 @@ export function fmtNum(n: number, digits = 0) {
 export function fmtPct(n: number, digits = 0) {
   return `${n.toFixed(digits)}%`;
 }
+
+// Gable end area: triangle = ½ × base × peak height (per gable).
+export function gableAreaSqFt(baseFt: number, peakHeightFt: number, count = 1): number {
+  return 0.5 * Math.max(0, baseFt) * Math.max(0, peakHeightFt) * Math.max(0, count);
+}
+
+// ---------------------------------------------------------------------------
+// Company financial defaults (owner-entered in Settings → Financials).
+// Every calculator in the app reads from here so pricing stays consistent.
+// ---------------------------------------------------------------------------
+
+export type CompanyFinancials = {
+  laborPerBfClosed: number;
+  laborPerBfOpen: number;
+  overheadPct: number;
+  marginPct: number;
+  taxPct: number;
+  monthlyOverhead: number;
+  avgMonthlyRevenue: number;
+  crewCostPerHour: number;
+  payrollBurdenPct: number;
+  fuelPerGal: number;
+  fuelGalPerJob: number;
+  equipmentAllowancePerJob: number;
+  mobilizationFee: number;
+  minimumJobCharge: number;
+  monthlyProfitTarget: number;
+};
+
+export const DEFAULT_FINANCIALS: CompanyFinancials = {
+  laborPerBfClosed: 0.35,
+  laborPerBfOpen: 0.18,
+  overheadPct: 10,
+  marginPct: 22,
+  taxPct: 9.45,
+  monthlyOverhead: 0,
+  avgMonthlyRevenue: 0,
+  crewCostPerHour: 0,
+  payrollBurdenPct: 0,
+  fuelPerGal: 0,
+  fuelGalPerJob: 0,
+  equipmentAllowancePerJob: 0,
+  mobilizationFee: 0,
+  minimumJobCharge: 0,
+  monthlyProfitTarget: 45000,
+};
+
+/** Merge saved financials over defaults so older saved state keeps working. */
+export function financialsOf(input?: Partial<CompanyFinancials> | null): CompanyFinancials {
+  return { ...DEFAULT_FINANCIALS, ...(input ?? {}) };
+}
+
+export function laborRateFor(f: CompanyFinancials, foamType?: string): number {
+  return foamType === "open-cell" ? f.laborPerBfOpen : f.laborPerBfClosed;
+}
+
+/** Overhead % implied by monthly fixed overhead ÷ average monthly revenue. */
+export function suggestedOverheadPct(f: CompanyFinancials): number | null {
+  if (f.avgMonthlyRevenue <= 0 || f.monthlyOverhead <= 0) return null;
+  return (f.monthlyOverhead / f.avgMonthlyRevenue) * 100;
+}
+
+/** Fixed per-job direct costs (mobilization + fuel + equipment allowance). */
+export function jobFees(f: CompanyFinancials): number {
+  return f.mobilizationFee + f.equipmentAllowancePerJob + f.fuelPerGal * f.fuelGalPerJob;
+}
+
+/** Enforce the owner's minimum job charge on a computed bid total. */
+export function applyMinimum(total: number, f: CompanyFinancials): number {
+  return Math.max(total, f.minimumJobCharge);
+}
+
+export type PriceInputs = {
+  boardFeet: number;
+
+  bfPerSet: number;
+  costPerSet: number;
+  laborPerBf: number;
+  overheadPct: number;
+  marginPct: number;
+  taxPct: number;
+  /** Fixed per-job direct costs (mobilization, fuel, equipment). */
+  feesPerJob?: number;
+  /** Owner's minimum job charge, applied to the final total. */
+  minimumTotal?: number;
+};
+
+export function priceEstimate(i: PriceInputs) {
+  const sets = i.bfPerSet > 0 ? i.boardFeet / i.bfPerSet : 0;
+  const materialCost = sets * i.costPerSet;
+  const laborCost = i.boardFeet * i.laborPerBf;
+  const fees = i.feesPerJob ?? 0;
+  const subtotal = materialCost + laborCost + fees;
+  const overheadAmt = subtotal * (i.overheadPct / 100);
+  const withOverhead = subtotal + overheadAmt;
+  const withMargin = i.marginPct < 100 ? withOverhead / (1 - i.marginPct / 100) : withOverhead;
+  const marginAmt = withMargin - withOverhead;
+  const taxAmt = withMargin * (i.taxPct / 100);
+  const rawTotal = withMargin + taxAmt;
+  const total = Math.max(rawTotal, i.minimumTotal ?? 0);
+  return { sets, materialCost, laborCost, fees, subtotal, overheadAmt, withOverhead, withMargin, marginAmt, taxAmt, rawTotal, total, minimumApplied: total > rawTotal };
+}
+
