@@ -53,7 +53,7 @@ const SpecSchema = z.object({
 });
 
 export const lookupFoamSpecs = createServerFn({ method: "POST" })
-  .inputValidator((raw: unknown) => InputSchema.parse(raw))
+  .validator((raw: unknown) => InputSchema.parse(raw))
   .handler(async ({ data }): Promise<FoamSpec> => {
     const key = process.env.LOVABLE_API_KEY;
     if (!key) throw new Error("Missing LOVABLE_API_KEY");

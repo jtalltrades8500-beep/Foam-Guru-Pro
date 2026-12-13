@@ -51,7 +51,7 @@ If the user gives sqft only, assume it's the footprint and set lengthFt/widthFt 
 Warnings must include ignition barrier when closed-cell is in living space, and access/prep concerns when relevant.`;
 
 export const draftEstimate = createServerFn({ method: "POST" })
-  .inputValidator((input: unknown) => InputSchema.parse(input))
+  .validator((input: unknown) => InputSchema.parse(input))
   .handler(async ({ data }) => {
     const key = process.env.LOVABLE_API_KEY;
     if (!key) throw new Error("Missing LOVABLE_API_KEY");

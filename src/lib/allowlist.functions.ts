@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 export const checkEmailAllowed = createServerFn({ method: "POST" })
-  .inputValidator((v) => z.object({ email: z.string().email() }).parse(v))
+  .validator((v) => z.object({ email: z.string().email() }).parse(v))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: row } = await supabaseAdmin

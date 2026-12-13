@@ -31,7 +31,7 @@ export const listInvites = createServerFn({ method: "GET" })
 
 export const createInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((v) =>
+  .validator((v) =>
     z.object({
       email: z.string().email(),
       role: z.enum(["owner", "field"]),
@@ -97,7 +97,7 @@ export const createInvite = createServerFn({ method: "POST" })
 
 export const revokeInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((v) => z.object({ email: z.string().email() }).parse(v))
+  .validator((v) => z.object({ email: z.string().email() }).parse(v))
   .handler(async ({ data, context }) => {
     await requireOwner(context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
