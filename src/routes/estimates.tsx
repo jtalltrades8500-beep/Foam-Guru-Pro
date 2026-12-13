@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { OwnerOnly } from "@/components/owner-only";
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -12,10 +12,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetFooter } from "@/components/ui/sheet";
-import { Plus, Trash2, Send, ArrowRightLeft, Sparkles, Loader2, AlertTriangle } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Plus, Trash2, Send, ArrowRightLeft, Sparkles, Loader2, AlertTriangle, CalendarDays, ClipboardCheck } from "lucide-react";
 import { boardFeet, fmtMoney, fmtNum } from "@/lib/calc";
 import { toast } from "sonner";
-import type { Estimate } from "@/lib/seed";
+import type { Estimate, Job } from "@/lib/seed";
 import { draftEstimate } from "@/lib/estimate-ai.functions";
 
 export const Route = createFileRoute("/estimates")({
@@ -26,6 +28,7 @@ export const Route = createFileRoute("/estimates")({
 function EstimatesPage() {
   const { state, set } = useStore();
   const [open, setOpen] = useState(false);
+  const [conversionEstimate, setConversionEstimate] = useState<Estimate | null>(null);
 
   return (
     <div className="space-y-5">
@@ -76,24 +79,15 @@ function EstimatesPage() {
                   {(e.status === "sent" || e.status === "viewed" || e.status === "draft") && (
                     <Button size="sm" variant="outline" onClick={() => { set((s) => ({ ...s, estimates: s.estimates.map((x) => x.id === e.id ? { ...x, status: "approved" } : x) })); toast.success("Approved"); }}>Approve</Button>
                   )}
-                  {e.status === "approved" && (
-                    <Button size="sm" className="gradient-primary text-primary-foreground font-bold" onClick={() => {
-                      set((s) => ({
-                        ...s,
-                        jobs: [{
-                          id: `j-${Date.now()}`,
-                          code: `JOB-${1100 + Math.floor(Math.random() * 900)}`,
-                          customerId: e.customerId, productId: e.productId, address: "TBD", city: "Lafayette, LA",
-                          scope: e.areas.map((a) => `${a.name} ${a.lengthFt}×${a.widthFt} @ ${a.thicknessIn}"`).join(", "),
-                          foamType: state.products.find((p) => p.id === e.productId)?.type ?? "closed-cell",
-                          targetThicknessIn: e.areas[0]?.thicknessIn ?? 2,
-                          targetBoardFeet: bf, quotedPrice: e.total, status: "scheduled",
-                          scheduledFor: new Date(Date.now() + 3 * 86400000).toISOString(),
-                          crewIds: [s.crew[0]?.id].filter(Boolean) as string[],
-                        }, ...s.jobs],
-                      }));
-                      toast.success("Converted to job");
-                    }}><ArrowRightLeft className="h-3.5 w-3.5" /> To Job</Button>
+                  {e.status === "approved" && !e.convertedToJobId && (
+                    <Button size="sm" className="gradient-primary text-primary-foreground font-bold" onClick={() => setConversionEstimate(e)}>
+                      <ArrowRightLeft className="h-3.5 w-3.5" /> To Job
+                    </Button>
+                  )}
+                  {e.convertedToJobId && (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/jobs/$jobId" params={{ jobId: e.convertedToJobId }}>Open job</Link>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -101,8 +95,244 @@ function EstimatesPage() {
           );
         })}
       </div>
+
+      {conversionEstimate && (
+        <ConvertEstimateDialog
+          key={conversionEstimate.id}
+          estimate={conversionEstimate}
+          onOpenChange={(isOpen) => { if (!isOpen) setConversionEstimate(null); }}
+          onConfirm={(job) => {
+            set((s) => ({
+              ...s,
+              jobs: [job, ...s.jobs],
+              estimates: s.estimates.map((e) =>
+                e.id === conversionEstimate.id ? { ...e, convertedToJobId: job.id } : e,
+              ),
+            }));
+            setConversionEstimate(null);
+            toast.success(`${job.code} created from ${conversionEstimate.code}`);
+          }}
+        />
+      )}
     </div>
   );
+}
+
+function ConvertEstimateDialog({
+  estimate,
+  onOpenChange,
+  onConfirm,
+}: {
+  estimate: Estimate;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: (job: Job) => void;
+}) {
+  const { state } = useStore();
+  const initialCustomer = state.customers.find((customer) => customer.id === estimate.customerId);
+  const initialAddress = splitCustomerAddress(initialCustomer?.address);
+  const estimateBoardFeet = estimate.areas.reduce(
+    (total, area) => total + boardFeet(area.lengthFt, area.widthFt, area.thicknessIn),
+    0,
+  );
+  const [customerId, setCustomerId] = useState(estimate.customerId);
+  const [address, setAddress] = useState(initialAddress.address);
+  const [city, setCity] = useState(initialAddress.city);
+  const [scope, setScope] = useState(() => estimate.areas.map((area) =>
+    `${area.name}: ${area.lengthFt} × ${area.widthFt} ft @ ${area.thicknessIn}"`,
+  ).join("\n"));
+  const [productId, setProductId] = useState(estimate.productId);
+  const [thickness, setThickness] = useState(estimate.areas[0]?.thicknessIn ?? 2);
+  const [targetBoardFeet, setTargetBoardFeet] = useState(Math.round(estimateBoardFeet));
+  const [quotedPrice, setQuotedPrice] = useState(estimate.total);
+  const [scheduledLocal, setScheduledLocal] = useState(defaultScheduleInput);
+  const [crewIds, setCrewIds] = useState<string[]>([]);
+  const [notes, setNotes] = useState("");
+
+  const selectedCustomer = state.customers.find((customer) => customer.id === customerId);
+  const selectedProduct = state.products.find((item) => item.id === productId);
+  const jobCode = nextJobCode(state.jobs);
+  const scheduledDate = scheduledLocal ? new Date(scheduledLocal) : null;
+
+  function handleCustomerChange(nextCustomerId: string) {
+    setCustomerId(nextCustomerId);
+    const nextCustomer = state.customers.find((customer) => customer.id === nextCustomerId);
+    const site = splitCustomerAddress(nextCustomer?.address);
+    setAddress(site.address);
+    setCity(site.city);
+  }
+
+  function handleConfirm(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedCustomer) { toast.error("Choose a customer for this job"); return; }
+    if (!address.trim()) { toast.error("Enter the job site address"); return; }
+    if (!city.trim()) { toast.error("Enter the job site city and state"); return; }
+    if (!scope.trim()) { toast.error("Add the work scope"); return; }
+    if (!selectedProduct) { toast.error("Choose a foam product"); return; }
+    if (!Number.isFinite(thickness) || thickness <= 0) { toast.error("Enter a valid target thickness"); return; }
+    if (!Number.isFinite(targetBoardFeet) || targetBoardFeet <= 0) { toast.error("Enter valid target board feet"); return; }
+    if (!Number.isFinite(quotedPrice) || quotedPrice < 0) { toast.error("Enter a valid quoted price"); return; }
+    if (!scheduledDate || Number.isNaN(scheduledDate.getTime())) { toast.error("Choose a valid schedule date and time"); return; }
+    if (scheduledDate.getTime() <= Date.now()) { toast.error("Choose a future schedule date and time"); return; }
+
+    onConfirm({
+      id: `j-${Date.now()}`,
+      code: jobCode,
+      customerId,
+      address: address.trim(),
+      city: city.trim(),
+      scope: scope.trim(),
+      foamType: selectedProduct.type,
+      targetThicknessIn: thickness,
+      targetBoardFeet: Math.round(targetBoardFeet),
+      quotedPrice: Math.round(quotedPrice * 100) / 100,
+      status: "scheduled",
+      scheduledFor: scheduledDate.toISOString(),
+      crewIds,
+      productId,
+      notes: notes.trim() || undefined,
+    });
+  }
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><ClipboardCheck className="h-5 w-5 text-primary" /> Review job before creating</DialogTitle>
+          <DialogDescription>
+            Confirm the site, scope, crew, and schedule from estimate {estimate.code}. Nothing is created until you confirm.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleConfirm} className="space-y-5">
+          <Card className="border-primary/40 bg-primary/5 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-primary">Job preview · {jobCode}</div>
+                <div className="mt-1 font-bold">{selectedCustomer?.name ?? "Select a customer"}</div>
+                <div className="mt-1 text-xs text-muted-foreground">{address || "Site address needed"}{city ? ` · ${city}` : ""}</div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Quoted total</div>
+                <div className="text-xl font-black">{fmtMoney(quotedPrice || 0)}</div>
+              </div>
+            </div>
+            <div className="mt-3 grid gap-2 border-t border-primary/20 pt-3 text-xs sm:grid-cols-3">
+              <div><span className="text-muted-foreground">Product</span><div className="font-semibold">{selectedProduct?.name ?? "Choose a product"}</div></div>
+              <div><span className="text-muted-foreground">Target</span><div className="font-semibold">{fmtNum(targetBoardFeet || 0)} bf · {thickness || 0}"</div></div>
+              <div><span className="text-muted-foreground">Schedule</span><div className="font-semibold">{scheduledDate && !Number.isNaN(scheduledDate.getTime()) ? scheduledDate.toLocaleString() : "Choose date and time"}</div></div>
+            </div>
+          </Card>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <FormField label="Customer">
+              <Select value={customerId} onValueChange={handleCustomerChange}>
+                <SelectTrigger><SelectValue placeholder="Choose a customer" /></SelectTrigger>
+                <SelectContent>{state.customers.map((customer) => (
+                  <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>
+                ))}</SelectContent>
+              </Select>
+            </FormField>
+            <FormField label="Foam product">
+              <Select value={productId} onValueChange={setProductId}>
+                <SelectTrigger><SelectValue placeholder="Choose a product" /></SelectTrigger>
+                <SelectContent>{state.products.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>
+                ))}</SelectContent>
+              </Select>
+            </FormField>
+            <FormField label="Job site address">
+              <Input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Street address" />
+            </FormField>
+            <FormField label="City / state">
+              <Input value={city} onChange={(event) => setCity(event.target.value)} placeholder="City, ST" />
+            </FormField>
+          </div>
+
+          <FormField label="Work scope">
+            <Textarea value={scope} onChange={(event) => setScope(event.target.value)} rows={3} />
+          </FormField>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <FormField label="Primary thickness (in)">
+              <Input type="number" min="0.1" step="0.1" value={thickness} onChange={(event) => setThickness(Number(event.target.value))} />
+            </FormField>
+            <FormField label="Target board feet">
+              <Input type="number" min="1" step="1" value={targetBoardFeet} onChange={(event) => setTargetBoardFeet(Number(event.target.value))} />
+            </FormField>
+            <FormField label="Quoted price ($)">
+              <Input type="number" min="0" step="0.01" value={quotedPrice} onChange={(event) => setQuotedPrice(Number(event.target.value))} />
+            </FormField>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <FormField label="Schedule date and time">
+              <div className="relative">
+                <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input className="pl-9" type="datetime-local" value={scheduledLocal} onChange={(event) => setScheduledLocal(event.target.value)} />
+              </div>
+            </FormField>
+            <FormField label="Crew assignment">
+              <div className="max-h-36 space-y-2 overflow-y-auto rounded-md border border-border/60 p-3">
+                {state.crew.filter((member) => member.active).map((member) => (
+                  <label key={member.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={crewIds.includes(member.id)}
+                      onCheckedChange={(checked) => setCrewIds((current) =>
+                        checked ? [...current, member.id] : current.filter((id) => id !== member.id),
+                      )}
+                    />
+                    <span>{member.name}<span className="ml-1 text-xs text-muted-foreground">· {member.role}</span></span>
+                  </label>
+                ))}
+                {state.crew.every((member) => !member.active) && <div className="text-xs text-muted-foreground">No active crew members. The job will be unassigned.</div>}
+              </div>
+              {crewIds.length === 0 && state.crew.some((member) => member.active) && (
+                <div className="text-[11px] text-muted-foreground">No crew selected; this job will remain unassigned.</div>
+              )}
+            </FormField>
+          </div>
+
+          <FormField label="Job notes (optional)">
+            <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={2} placeholder="Access instructions, customer preferences, or scheduling notes" />
+          </FormField>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" className="gradient-primary text-primary-foreground font-bold">
+              <ArrowRightLeft className="h-4 w-4" /> Confirm & create job
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function splitCustomerAddress(value?: string) {
+  const address = value?.trim() ?? "";
+  const firstComma = address.indexOf(",");
+  return firstComma < 0
+    ? { address, city: "" }
+    : { address: address.slice(0, firstComma).trim(), city: address.slice(firstComma + 1).trim() };
+}
+
+function defaultScheduleInput() {
+  const date = new Date();
+  date.setDate(date.getDate() + 3);
+  date.setHours(8, 0, 0, 0);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function nextJobCode(jobs: Job[]) {
+  const highest = jobs.reduce((max, job) => {
+    const match = /^JOB-(\d+)$/.exec(job.code);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 1049);
+  return `JOB-${highest + 1}`;
+}
+
+function FormField({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="grid gap-1.5"><Label className="text-xs">{label}</Label>{children}</div>;
 }
 
 function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate, compose: boolean) => void }) {

@@ -104,6 +104,7 @@ export type Estimate = {
   id: string;
   code: string;
   customerId: string;
+  convertedToJobId?: string;
   createdAt: string;
   status: "draft" | "sent" | "viewed" | "approved" | "declined";
   areas: { name: string; lengthFt: number; widthFt: number; thicknessIn: number }[];
