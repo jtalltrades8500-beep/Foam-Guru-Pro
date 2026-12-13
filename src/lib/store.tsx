@@ -32,6 +32,7 @@ export type SessionLog = {
 export type EmployeeTimeEntry = {
   id: string;
   employeeId: string;
+  jobId?: string;
   clockedInAt: string;
   clockedOutAt?: string;
   setsSprayed: number;
@@ -93,7 +94,13 @@ export type AppState = {
   chat: ChatMsg[];
   settings: {
     thresholds: { dewPointSpreadF: number; pressureDeltaPsi: number; hoseDeltaF: number };
-    notifications: { lowMaterial: boolean; readinessFail: boolean; estimateFollowup: boolean };
+    notifications: {
+      lowMaterial: boolean;
+      readinessFail: boolean;
+      estimateFollowup: boolean;
+      crewJobReminder: boolean;
+      productionVariance: boolean;
+    };
   };
 };
 
@@ -143,7 +150,13 @@ const defaultState: AppState = {
   chat: [],
   settings: {
     thresholds: { dewPointSpreadF: 5, pressureDeltaPsi: 200, hoseDeltaF: 10 },
-    notifications: { lowMaterial: true, readinessFail: true, estimateFollowup: true },
+    notifications: {
+      lowMaterial: true,
+      readinessFail: true,
+      estimateFollowup: true,
+      crewJobReminder: true,
+      productionVariance: true,
+    },
   },
 };
 

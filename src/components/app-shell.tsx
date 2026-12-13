@@ -65,6 +65,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
   const reminders = buildReminders({
     jobs: state.jobs, equipment: state.equipment, materials: state.materials,
     products: state.products, customers: state.customers, crew: state.crew,
+    employees: state.employees, timeEntries: state.timeEntries,
     estimates: state.estimates, notifications: state.settings.notifications,
   });
   const urgentCount = reminders.filter((r) => r.severity !== "info").length;

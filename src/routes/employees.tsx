@@ -399,12 +399,14 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
 function TimeClock() {
   const { state, set } = useStore();
   const [now, setNow] = useState(() => Date.now());
+  const [jobByEmployee, setJobByEmployee] = useState<Record<string, string>>({});
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
   const weekStart = startOfWeek(new Date(now)).getTime();
+  const productionJobs = state.jobs.filter((job) => job.status === "scheduled" || job.status === "in_progress");
   const employees = state.employees.filter((employee) =>
     employee.active || state.timeEntries.some((entry) => entry.employeeId === employee.id && !entry.clockedOutAt),
   );
@@ -412,7 +414,7 @@ function TimeClock() {
     state.timeEntries.some((entry) => entry.employeeId === employee.id && !entry.clockedOutAt),
   ).length;
 
-  function clockIn(employee: Employee) {
+  function clockIn(employee: Employee, jobId?: string) {
     if (state.timeEntries.some((entry) => entry.employeeId === employee.id && !entry.clockedOutAt)) {
       toast.error(`${employee.name} is already clocked in`);
       return;
@@ -420,6 +422,7 @@ function TimeClock() {
     const entry: EmployeeTimeEntry = {
       id: `clock-${Date.now()}-${uid()}`,
       employeeId: employee.id,
+      jobId,
       clockedInAt: new Date().toISOString(),
       setsSprayed: 0,
     };
@@ -450,7 +453,7 @@ function TimeClock() {
       <Card className="flex flex-wrap items-center justify-between gap-3 border-border/50 p-4">
         <div>
           <h3 className="font-bold">Employee time clock</h3>
-          <p className="mt-1 text-xs text-muted-foreground">Clock employees in at shift start and out at the end. Per-set employees can save sets for their current week.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Clock employees in and out. For per-set pay, link each shift to a job and record only that employee’s sets to reconcile against field gallons.</p>
         </div>
         <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
           <span className="font-black text-primary">{clockedInCount}</span> clocked in
@@ -467,6 +470,21 @@ function TimeClock() {
               .sort((a, b) => b.clockedInAt.localeCompare(a.clockedInAt));
             const activeEntry = entries.find((entry) => !entry.clockedOutAt);
             const thisWeekEntry = entries.find((entry) => new Date(entry.clockedInAt).getTime() >= weekStart);
+            const setEntry = activeEntry ?? thisWeekEntry;
+            const selectedJobId = activeEntry?.jobId ?? jobByEmployee[employee.id] ?? "none";
+
+            function assignJob(value: string) {
+              setJobByEmployee((current) => ({ ...current, [employee.id]: value }));
+              if (!activeEntry) return;
+              const jobId = value === "none" ? undefined : value;
+              set((current) => ({
+                ...current,
+                timeEntries: current.timeEntries.map((entry) =>
+                  entry.id === activeEntry.id ? { ...entry, jobId } : entry,
+                ),
+              }));
+            }
+
             return (
               <Card key={employee.id} className="space-y-3 border-border/50 p-4">
                 <div className="flex items-start justify-between gap-3">
@@ -492,8 +510,21 @@ function TimeClock() {
                   </div>
                 )}
 
+                {employee.payType === "per_set" && (
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs">{activeEntry ? "Job for this shift" : "Job for next shift"}</Label>
+                    <Select value={selectedJobId} onValueChange={assignJob}>
+                      <SelectTrigger><SelectValue placeholder="Choose a job" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Not assigned</SelectItem>
+                        {productionJobs.map((job) => <SelectItem key={job.id} value={job.id}>{job.code} · {job.scope}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
                 {employee.payType === "per_set" && (activeEntry || thisWeekEntry) && (
-                  <SetCountEditor entry={activeEntry ?? thisWeekEntry!} />
+                  <SetCountEditor entry={setEntry!} editableJob={!activeEntry} />
                 )}
                 {employee.payType === "per_set" && !activeEntry && !thisWeekEntry && (
                   <div className="text-xs text-muted-foreground">Clock in to record sets sprayed for this week.</div>
@@ -503,7 +534,9 @@ function TimeClock() {
                   className={activeEntry ? "w-full" : "w-full gradient-primary text-primary-foreground font-bold"}
                   variant={activeEntry ? "outline" : "default"}
                   disabled={!activeEntry && !employee.active}
-                  onClick={() => activeEntry ? clockOut(employee) : clockIn(employee)}
+                  onClick={() => activeEntry
+                    ? clockOut(employee)
+                    : clockIn(employee, selectedJobId === "none" ? undefined : selectedJobId)}
                 >
                   {activeEntry ? <><LogOut className="h-4 w-4" /> Clock out</> : <><LogIn className="h-4 w-4" /> Clock in</>}
                 </Button>
@@ -516,8 +549,9 @@ function TimeClock() {
   );
 }
 
-function SetCountEditor({ entry }: { entry: EmployeeTimeEntry }) {
-  const { set } = useStore();
+function SetCountEditor({ entry, editableJob }: { entry: EmployeeTimeEntry; editableJob: boolean }) {
+  const { state, set } = useStore();
+  const job = state.jobs.find((item) => item.id === entry.jobId);
   const [value, setValue] = useState(String(entry.setsSprayed ?? 0));
   useEffect(() => setValue(String(entry.setsSprayed ?? 0)), [entry.id, entry.setsSprayed]);
 
@@ -537,6 +571,31 @@ function SetCountEditor({ entry }: { entry: EmployeeTimeEntry }) {
   return (
     <div className="rounded-lg border border-border/50 p-3">
       <Label className="text-xs">Sets sprayed · {new Date(entry.clockedInAt).toLocaleDateString()}</Label>
+      <div className="mt-1 text-[11px] text-muted-foreground">
+        {job ? `Linked to ${job.code}` : "No job linked — link this shift to reconcile against gallons."}
+        {" "}Record only this employee’s share.
+      </div>
+      {editableJob && (
+        <div className="mt-2 grid gap-1.5">
+          <Label className="text-xs">Link this shift to a job</Label>
+          <Select
+            value={entry.jobId ?? "none"}
+            onValueChange={(value) => {
+              const jobId = value === "none" ? undefined : value;
+              set((current) => ({
+                ...current,
+                timeEntries: current.timeEntries.map((item) => item.id === entry.id ? { ...item, jobId } : item),
+              }));
+            }}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">Not assigned</SelectItem>
+              {state.jobs.map((item) => <SelectItem key={item.id} value={item.id}>{item.code} · {item.scope}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <div className="mt-1.5 flex gap-2">
         <Input type="number" min={0} step={1} value={value} onChange={(event) => setValue(event.target.value)} />
         <Button type="button" size="sm" variant="outline" onClick={save} disabled={value === String(entry.setsSprayed ?? 0)}>Save sets</Button>

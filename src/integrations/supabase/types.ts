@@ -53,6 +53,36 @@ export type Database = {
         }
         Relationships: []
       }
+      job_reminder_deliveries: {
+        Row: {
+          crew_member_id: string
+          error: string | null
+          job_date: string
+          job_id: string
+          provider_sid: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          crew_member_id: string
+          error?: string | null
+          job_date: string
+          job_id: string
+          provider_sid?: string | null
+          status: string
+          updated_at?: string
+        }
+        Update: {
+          crew_member_id?: string
+          error?: string | null
+          job_date?: string
+          job_id?: string
+          provider_sid?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       user_roles: {
         Row: {
           created_at: string

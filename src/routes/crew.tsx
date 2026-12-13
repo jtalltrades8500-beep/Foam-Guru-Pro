@@ -95,6 +95,7 @@ function CrewPage() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="grid gap-1.5"><Label>SMS phone (optional)</Label><Input type="tel" value={editing.phone ?? ""} onChange={(e) => setEditing({ ...editing, phone: e.target.value || undefined })} placeholder="+1 337 555 0100" /></div>
             <div className="grid gap-1.5"><Label>Certifications (comma-separated)</Label><Input value={certsText} onChange={(e) => setCertsText(e.target.value)} placeholder="SPFA PCP, OSHA 10" /></div>
             <div className="flex items-center justify-between"><Label>Active</Label><Switch checked={editing.active} onCheckedChange={(active) => setEditing({ ...editing, active })} /></div>
           </div>}

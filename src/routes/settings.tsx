@@ -71,6 +71,8 @@ function SettingsPage() {
           <Toggle label="Low material alerts" checked={s.notifications.lowMaterial} onChange={(v) => set((st) => ({ ...st, settings: { ...st.settings, notifications: { ...st.settings.notifications, lowMaterial: v } } }))} />
           <Toggle label="Readiness failure alerts" checked={s.notifications.readinessFail} onChange={(v) => set((st) => ({ ...st, settings: { ...st.settings, notifications: { ...st.settings.notifications, readinessFail: v } } }))} />
           <Toggle label="Estimate follow-up reminders" checked={s.notifications.estimateFollowup} onChange={(v) => set((st) => ({ ...st, settings: { ...st.settings, notifications: { ...st.settings.notifications, estimateFollowup: v } } }))} />
+          <Toggle label="Crew job SMS reminders (4:00 PM Central, day before)" checked={s.notifications.crewJobReminder !== false} onChange={(v) => set((st) => ({ ...st, settings: { ...st.settings, notifications: { ...st.settings.notifications, crewJobReminder: v } } }))} />
+          <Toggle label="Production discrepancy alerts (10% variance)" checked={s.notifications.productionVariance !== false} onChange={(v) => set((st) => ({ ...st, settings: { ...st.settings, notifications: { ...st.settings.notifications, productionVariance: v } } }))} />
         </div>
       </Card>
 

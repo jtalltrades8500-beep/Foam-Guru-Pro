@@ -54,6 +54,7 @@ export type CrewMember = {
   id: string;
   name: string;
   role: "Lead Sprayer" | "Sprayer" | "Helper" | "Foreman";
+  phone?: string;
   certs: string[];
   active: boolean;
   triggerHoursYtd: number;

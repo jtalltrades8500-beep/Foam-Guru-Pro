@@ -27,6 +27,7 @@ import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiJobRemindersRouteImport } from './routes/api/job-reminders'
 import { Route as ApiTranscribeRouteImport } from './routes/api/transcribe'
 import { Route as JobsJobIdRouteImport } from './routes/jobs.$jobId'
 import { Route as PrintScheduleRouteImport } from './routes/print.schedule'
@@ -124,6 +125,11 @@ const ApiChatRoute = ApiChatRouteImport.update({
   path: '/api/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiJobRemindersRoute = ApiJobRemindersRouteImport.update({
+  id: '/api/job-reminders',
+  path: '/api/job-reminders',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTranscribeRoute = ApiTranscribeRouteImport.update({
   id: '/api/transcribe',
   path: '/api/transcribe',
@@ -174,6 +180,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/job-reminders': typeof ApiJobRemindersRoute
   '/api/transcribe': typeof ApiTranscribeRoute
   '/jobs/$jobId': typeof JobsJobIdRoute
   '/print/schedule': typeof PrintScheduleRoute
@@ -200,6 +207,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/job-reminders': typeof ApiJobRemindersRoute
   '/api/transcribe': typeof ApiTranscribeRoute
   '/jobs/$jobId': typeof JobsJobIdRoute
   '/print/schedule': typeof PrintScheduleRoute
@@ -227,6 +235,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/job-reminders': typeof ApiJobRemindersRoute
   '/api/transcribe': typeof ApiTranscribeRoute
   '/jobs/$jobId': typeof JobsJobIdRoute
   '/print/schedule': typeof PrintScheduleRoute
@@ -255,6 +264,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/settings'
     | '/api/chat'
+    | '/api/job-reminders'
     | '/api/transcribe'
     | '/jobs/$jobId'
     | '/print/schedule'
@@ -281,6 +291,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/settings'
     | '/api/chat'
+    | '/api/job-reminders'
     | '/api/transcribe'
     | '/jobs/$jobId'
     | '/print/schedule'
@@ -307,6 +318,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/settings'
     | '/api/chat'
+    | '/api/job-reminders'
     | '/api/transcribe'
     | '/jobs/$jobId'
     | '/print/schedule'
@@ -334,6 +346,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SettingsRoute: typeof SettingsRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiJobRemindersRoute: typeof ApiJobRemindersRoute
   ApiTranscribeRoute: typeof ApiTranscribeRoute
   PrintScheduleRoute: typeof PrintScheduleRoute
   PrintUsageRoute: typeof PrintUsageRoute
@@ -469,6 +482,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiChatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/job-reminders': {
+      id: '/api/job-reminders'
+      path: '/api/job-reminders'
+      fullPath: '/api/job-reminders'
+      preLoaderRoute: typeof ApiJobRemindersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/transcribe': {
       id: '/api/transcribe'
       path: '/api/transcribe'
@@ -543,6 +563,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   SettingsRoute: SettingsRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiJobRemindersRoute: ApiJobRemindersRoute,
   ApiTranscribeRoute: ApiTranscribeRoute,
   PrintScheduleRoute: PrintScheduleRoute,
   PrintUsageRoute: PrintUsageRoute,
