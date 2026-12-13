@@ -294,9 +294,11 @@ export async function runTool(
         phone: args.phone ? String(args.phone) : undefined,
         email: args.email ? String(args.email) : undefined,
         active: true,
-        payType: (args.payType as "hourly" | "salary") ?? "hourly",
+        payType: (args.payType as Employee["payType"]) ?? "hourly",
         hourlyRate: typeof args.hourlyRate === "number" ? args.hourlyRate : undefined,
         annualSalary: typeof args.annualSalary === "number" ? args.annualSalary : undefined,
+        dailyRate: typeof args.dailyRate === "number" ? args.dailyRate : undefined,
+        perSetRate: typeof args.perSetRate === "number" ? args.perSetRate : undefined,
         notes: args.notes ? String(args.notes) : undefined,
       };
       set((s) => ({ ...s, employees: [emp, ...s.employees] }));

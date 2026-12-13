@@ -29,6 +29,14 @@ export type SessionLog = {
   laborEntries?: { employeeId: string; startedAt: string; endedAt?: string }[];
 };
 
+export type EmployeeTimeEntry = {
+  id: string;
+  employeeId: string;
+  clockedInAt: string;
+  clockedOutAt?: string;
+  setsSprayed: number;
+};
+
 export type ChatMsg = { id: string; role: "user" | "assistant"; content: string; ts: string };
 
 export type Employee = {
@@ -39,10 +47,12 @@ export type Employee = {
   email?: string;
   hireDate?: string;
   active: boolean;
-  payType: "hourly" | "salary";
+  payType: "hourly" | "salary" | "daily" | "per_set";
   hourlyRate?: number;
   overtimeRate?: number;
   annualSalary?: number;
+  dailyRate?: number;
+  perSetRate?: number;
   notes?: string;
 };
 
@@ -79,6 +89,7 @@ export type AppState = {
   estimates: Estimate[];
   activeSession?: SessionLog;
   sessions: SessionLog[];
+  timeEntries: EmployeeTimeEntry[];
   chat: ChatMsg[];
   settings: {
     thresholds: { dewPointSpreadF: number; pressureDeltaPsi: number; hoseDeltaF: number };
@@ -128,6 +139,7 @@ const defaultState: AppState = {
   estimates: [] as Estimate[],
 
   sessions: [],
+  timeEntries: [],
   chat: [],
   settings: {
     thresholds: { dewPointSpreadF: 5, pressureDeltaPsi: 200, hoseDeltaF: 10 },
@@ -188,7 +200,7 @@ const StoreContext = createContext<Ctx | null>(null);
 // Fields that are shared across the whole company (synced via Supabase).
 const SHARED_KEYS: (keyof AppState)[] = [
   "companyName", "company", "jobs", "customers", "crew", "employees",
-  "products", "materials", "equipment", "estimates", "sessions", "settings",
+  "products", "materials", "equipment", "estimates", "sessions", "timeEntries", "settings",
 ];
 
 function pickShared(s: AppState): Json {

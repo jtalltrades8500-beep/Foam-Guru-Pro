@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { OwnerOnly } from "@/components/owner-only";
 import { PageHeader } from "@/components/page-header";
-import { useStore, type Employee, type CompanyProfile } from "@/lib/store";
+import { useStore, type Employee, type EmployeeTimeEntry, type CompanyProfile } from "@/lib/store";
 import { computeWeeklyPay, fmtWeekRange, startOfWeek } from "@/lib/payroll";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Plus, Trash2, ChevronLeft, ChevronRight, DollarSign, Clock, Building2, Mail, Send } from "lucide-react";
+import { Plus, Trash2, ChevronLeft, ChevronRight, DollarSign, Clock, Building2, Mail, Send, LogIn, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { fmtMoney } from "@/lib/calc";
 import { listInvites, createInvite, revokeInvite } from "@/lib/invites.functions";
@@ -36,14 +36,16 @@ function EmployeesPage() {
     <div className="space-y-5">
       <PageHeader title="Company" subtitle="Team roster, payroll, and company info. Owner-only." />
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="roster">Roster</TabsTrigger>
           <TabsTrigger value="invites">Invites</TabsTrigger>
+          <TabsTrigger value="timeclock">Time clock</TabsTrigger>
           <TabsTrigger value="payroll">Payroll</TabsTrigger>
           <TabsTrigger value="company">Company profile</TabsTrigger>
         </TabsList>
         <TabsContent value="roster" className="mt-4"><Roster /></TabsContent>
         <TabsContent value="invites" className="mt-4"><Invites /></TabsContent>
+        <TabsContent value="timeclock" className="mt-4"><TimeClock /></TabsContent>
         <TabsContent value="payroll" className="mt-4"><Payroll /></TabsContent>
         <TabsContent value="company" className="mt-4"><CompanyForm /></TabsContent>
       </Tabs>
@@ -181,7 +183,15 @@ function Roster() {
   async function save() {
     if (!editing) return;
     if (!editing.name.trim()) { toast.error("Name required"); return; }
-    if (editing.payType === "hourly" && (editing.hourlyRate ?? 0) < 0) { toast.error("Rate must be >= 0"); return; }
+    const payRate = editing.payType === "hourly" ? editing.hourlyRate
+      : editing.payType === "salary" ? editing.annualSalary
+        : editing.payType === "daily" ? editing.dailyRate
+          : editing.perSetRate;
+    if (!Number.isFinite(payRate ?? 0) || (payRate ?? 0) < 0) { toast.error("Pay rate must be a valid amount of at least $0"); return; }
+    if (editing.overtimeRate != null && (!Number.isFinite(editing.overtimeRate) || editing.overtimeRate < 0)) {
+      toast.error("Overtime rate must be a valid amount of at least $0");
+      return;
+    }
     const isNew = !state.employees.some((x) => x.id === editing.id);
     setSaving(true);
     set((s) => {
@@ -264,11 +274,7 @@ function Roster() {
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 <div className="rounded-lg bg-surface-2 border border-border/50 p-2">
                   <div className="text-[10px] uppercase text-muted-foreground">Pay</div>
-                  <div className="font-bold">
-                    {e.payType === "hourly"
-                      ? `${fmtMoney(e.hourlyRate ?? 0)}/hr`
-                      : `${fmtMoney(e.annualSalary ?? 0)}/yr`}
-                  </div>
+                  <div className="font-bold">{employeeRateLabel(e)}</div>
                 </div>
                 <div className="rounded-lg bg-surface-2 border border-border/50 p-2">
                   <div className="text-[10px] uppercase text-muted-foreground">Contact</div>
@@ -321,6 +327,8 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
             <SelectContent>
               <SelectItem value="hourly">Hourly</SelectItem>
               <SelectItem value="salary">Salary</SelectItem>
+              <SelectItem value="daily">Daily</SelectItem>
+              <SelectItem value="per_set">Per set</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -339,11 +347,23 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
                 onChange={(e) => up({ overtimeRate: e.target.value === "" ? undefined : parseFloat(e.target.value) })} />
             </div>
           </div>
-        ) : (
+        ) : v.payType === "salary" ? (
           <div>
             <Label>Annual salary ($)</Label>
             <Input type="number" step="100" min={0} value={v.annualSalary ?? 0}
               onChange={(e) => up({ annualSalary: parseFloat(e.target.value) || 0 })} />
+          </div>
+        ) : v.payType === "daily" ? (
+          <div>
+            <Label>Daily rate ($ per workday)</Label>
+            <Input type="number" step="0.01" min={0} value={v.dailyRate ?? 0}
+              onChange={(e) => up({ dailyRate: parseFloat(e.target.value) || 0 })} />
+          </div>
+        ) : (
+          <div>
+            <Label>Per-set rate ($ per set sprayed)</Label>
+            <Input type="number" step="0.01" min={0} value={v.perSetRate ?? 0}
+              onChange={(e) => up({ perSetRate: parseFloat(e.target.value) || 0 })} />
           </div>
         )}
       </div>
@@ -376,11 +396,172 @@ function EmployeeForm({ value, onChange, onSave, saving, isNew, sendInvite, onSe
   );
 }
 
+function TimeClock() {
+  const { state, set } = useStore();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const weekStart = startOfWeek(new Date(now)).getTime();
+  const employees = state.employees.filter((employee) =>
+    employee.active || state.timeEntries.some((entry) => entry.employeeId === employee.id && !entry.clockedOutAt),
+  );
+  const clockedInCount = employees.filter((employee) =>
+    state.timeEntries.some((entry) => entry.employeeId === employee.id && !entry.clockedOutAt),
+  ).length;
+
+  function clockIn(employee: Employee) {
+    if (state.timeEntries.some((entry) => entry.employeeId === employee.id && !entry.clockedOutAt)) {
+      toast.error(`${employee.name} is already clocked in`);
+      return;
+    }
+    const entry: EmployeeTimeEntry = {
+      id: `clock-${Date.now()}-${uid()}`,
+      employeeId: employee.id,
+      clockedInAt: new Date().toISOString(),
+      setsSprayed: 0,
+    };
+    set((current) => current.timeEntries.some((item) => item.employeeId === employee.id && !item.clockedOutAt)
+      ? current
+      : { ...current, timeEntries: [entry, ...current.timeEntries] });
+    toast.success(`${employee.name} clocked in`);
+  }
+
+  function clockOut(employee: Employee) {
+    const entry = state.timeEntries.find((item) => item.employeeId === employee.id && !item.clockedOutAt);
+    if (!entry) {
+      toast.error(`${employee.name} is not clocked in`);
+      return;
+    }
+    const clockedOutAt = new Date().toISOString();
+    set((current) => ({
+      ...current,
+      timeEntries: current.timeEntries.map((item) =>
+        item.id === entry.id && !item.clockedOutAt ? { ...item, clockedOutAt } : item,
+      ),
+    }));
+    toast.success(`${employee.name} clocked out`);
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card className="flex flex-wrap items-center justify-between gap-3 border-border/50 p-4">
+        <div>
+          <h3 className="font-bold">Employee time clock</h3>
+          <p className="mt-1 text-xs text-muted-foreground">Clock employees in at shift start and out at the end. Per-set employees can save sets for their current week.</p>
+        </div>
+        <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+          <span className="font-black text-primary">{clockedInCount}</span> clocked in
+        </div>
+      </Card>
+
+      {employees.length === 0 ? (
+        <Card className="border-border/50 p-8 text-center text-sm text-muted-foreground">Add an active employee to start using the time clock.</Card>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {employees.map((employee) => {
+            const entries = state.timeEntries
+              .filter((entry) => entry.employeeId === employee.id)
+              .sort((a, b) => b.clockedInAt.localeCompare(a.clockedInAt));
+            const activeEntry = entries.find((entry) => !entry.clockedOutAt);
+            const thisWeekEntry = entries.find((entry) => new Date(entry.clockedInAt).getTime() >= weekStart);
+            return (
+              <Card key={employee.id} className="space-y-3 border-border/50 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="truncate font-bold">{employee.name}</div>
+                    <div className="text-xs text-muted-foreground">{employee.role} · {employeeRateLabel(employee)}</div>
+                  </div>
+                  <Badge variant={activeEntry ? "default" : "outline"} className={activeEntry ? "border-ready/30 bg-ready/15 text-ready" : ""}>
+                    {activeEntry ? "Clocked in" : "Off shift"}
+                  </Badge>
+                </div>
+
+                {activeEntry ? (
+                  <div className="rounded-lg border border-ready/30 bg-ready/5 p-3 text-sm">
+                    <div className="font-semibold">Started {new Date(activeEntry.clockedInAt).toLocaleString()}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {Math.max(0, (now - new Date(activeEntry.clockedInAt).getTime()) / 3_600_000).toFixed(2)} hours elapsed
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-border/50 bg-surface-2 p-3 text-sm text-muted-foreground">
+                    {entries[0] ? `Last shift: ${new Date(entries[0].clockedInAt).toLocaleString()}` : "No shifts recorded yet"}
+                  </div>
+                )}
+
+                {employee.payType === "per_set" && (activeEntry || thisWeekEntry) && (
+                  <SetCountEditor entry={activeEntry ?? thisWeekEntry!} />
+                )}
+                {employee.payType === "per_set" && !activeEntry && !thisWeekEntry && (
+                  <div className="text-xs text-muted-foreground">Clock in to record sets sprayed for this week.</div>
+                )}
+
+                <Button
+                  className={activeEntry ? "w-full" : "w-full gradient-primary text-primary-foreground font-bold"}
+                  variant={activeEntry ? "outline" : "default"}
+                  disabled={!activeEntry && !employee.active}
+                  onClick={() => activeEntry ? clockOut(employee) : clockIn(employee)}
+                >
+                  {activeEntry ? <><LogOut className="h-4 w-4" /> Clock out</> : <><LogIn className="h-4 w-4" /> Clock in</>}
+                </Button>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SetCountEditor({ entry }: { entry: EmployeeTimeEntry }) {
+  const { set } = useStore();
+  const [value, setValue] = useState(String(entry.setsSprayed ?? 0));
+  useEffect(() => setValue(String(entry.setsSprayed ?? 0)), [entry.id, entry.setsSprayed]);
+
+  function save() {
+    const sets = Number(value);
+    if (!Number.isInteger(sets) || sets < 0) {
+      toast.error("Enter a whole number of sets (0 or more)");
+      return;
+    }
+    set((state) => ({
+      ...state,
+      timeEntries: state.timeEntries.map((item) => item.id === entry.id ? { ...item, setsSprayed: sets } : item),
+    }));
+    toast.success("Sets sprayed saved");
+  }
+
+  return (
+    <div className="rounded-lg border border-border/50 p-3">
+      <Label className="text-xs">Sets sprayed · {new Date(entry.clockedInAt).toLocaleDateString()}</Label>
+      <div className="mt-1.5 flex gap-2">
+        <Input type="number" min={0} step={1} value={value} onChange={(event) => setValue(event.target.value)} />
+        <Button type="button" size="sm" variant="outline" onClick={save} disabled={value === String(entry.setsSprayed ?? 0)}>Save sets</Button>
+      </div>
+    </div>
+  );
+}
+
+function employeeRateLabel(employee: Employee) {
+  switch (employee.payType) {
+    case "hourly": return `${fmtMoney(employee.hourlyRate ?? 0)}/hr`;
+    case "salary": return `${fmtMoney(employee.annualSalary ?? 0)}/yr`;
+    case "daily": return `${fmtMoney(employee.dailyRate ?? 0)}/day`;
+    case "per_set": return `${fmtMoney(employee.perSetRate ?? 0)}/set`;
+  }
+}
+
 function Payroll() {
   const { state } = useStore();
   const [anchor, setAnchor] = useState(() => startOfWeek(new Date()));
   const active = state.employees.filter((e) => e.active);
-  const rows = useMemo(() => computeWeeklyPay(active, state.sessions, anchor), [active, state.sessions, anchor]);
+  const rows = useMemo(
+    () => computeWeeklyPay(active, state.sessions, anchor, state.timeEntries),
+    [active, state.sessions, state.timeEntries, anchor],
+  );
   const total = rows.reduce((s, r) => s + r.gross, 0);
   const totalHours = rows.reduce((s, r) => s + r.hours, 0);
 
@@ -418,22 +599,26 @@ function Payroll() {
             <div key={r.employee.id} className="grid grid-cols-6 gap-2 px-4 py-3 text-sm border-b border-border/40 last:border-0 items-center">
               <div className="col-span-2 min-w-0">
                 <div className="font-bold truncate">{r.employee.name}</div>
-                <div className="text-[11px] text-muted-foreground">{r.employee.role} · {r.sessionCount} session{r.sessionCount === 1 ? "" : "s"}</div>
+                <div className="text-[11px] text-muted-foreground">
+                  {r.employee.role} · {r.employee.payType === "per_set"
+                    ? `${r.sets} set${r.sets === 1 ? "" : "s"} · ${r.sessionCount} shift${r.sessionCount === 1 ? "" : "s"}`
+                    : r.employee.payType === "daily"
+                      ? `${r.days} workday${r.days === 1 ? "" : "s"} · ${r.sessionCount} shift${r.sessionCount === 1 ? "" : "s"}`
+                      : `${r.sessionCount} time record${r.sessionCount === 1 ? "" : "s"}`}
+                </div>
               </div>
               <div className="text-right font-mono">{r.hours.toFixed(2)}</div>
-              <div className="text-right font-mono text-xs text-muted-foreground">{r.regularHours.toFixed(1)} / {r.overtimeHours.toFixed(1)}</div>
-              <div className="text-right font-mono text-xs">
-                {r.employee.payType === "hourly"
-                  ? `${fmtMoney(r.employee.hourlyRate ?? 0)}/h`
-                  : `${fmtMoney((r.employee.annualSalary ?? 0) / 52)}/wk`}
+              <div className="text-right font-mono text-xs text-muted-foreground">
+                {r.employee.payType === "hourly" ? `${r.regularHours.toFixed(1)} / ${r.overtimeHours.toFixed(1)}` : "—"}
               </div>
+              <div className="text-right font-mono text-xs">{employeeRateLabel(r.employee)}</div>
               <div className="text-right font-black text-primary">{fmtMoney(r.gross)}</div>
             </div>
           ))}
         </Card>
       )}
       <p className="text-xs text-muted-foreground">
-        Hours come from Field job sessions tagged with each employee as the current sprayer. Overtime kicks in past 40 hrs/week at 1.5× (or custom OT rate).
+        Clock punches calculate hourly hours and daily workdays; piece-rate pay uses sets saved in Time clock. Salary is annual salary ÷ 52. If no clock punches exist for an employee that week, hourly hours fall back to Field job sessions. Overtime applies to hourly employees after 40 hours at 1.5× (or their custom OT rate).
       </p>
     </div>
   );

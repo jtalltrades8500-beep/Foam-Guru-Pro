@@ -49,9 +49,11 @@ export const addEmployeeInput = z.object({
   role: z.enum(["Owner", "Sprayer", "Helper", "Foreman", "Office", "Other"]).optional(),
   phone: z.string().optional(),
   email: z.string().optional(),
-  payType: z.enum(["hourly", "salary"]).optional(),
+  payType: z.enum(["hourly", "salary", "daily", "per_set"]).optional(),
   hourlyRate: z.number().optional(),
   annualSalary: z.number().optional(),
+  dailyRate: z.number().optional(),
+  perSetRate: z.number().optional(),
   notes: z.string().optional(),
 });
 

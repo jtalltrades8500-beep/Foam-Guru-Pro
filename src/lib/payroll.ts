@@ -1,4 +1,4 @@
-import type { Employee, SessionLog } from "./store";
+import type { Employee, EmployeeTimeEntry, SessionLog } from "./store";
 
 export function startOfWeek(d: Date): Date {
   const x = new Date(d);
@@ -31,55 +31,111 @@ export type EmployeePay = {
   hours: number;
   regularHours: number;
   overtimeHours: number;
+  days: number;
+  sets: number;
   gross: number;
   sessionCount: number;
 };
+
+function overlapHours(startedAt: string, endedAt: string | undefined, weekStart: number, weekEnd: number): number {
+  const start = new Date(startedAt).getTime();
+  const end = endedAt ? new Date(endedAt).getTime() : Date.now();
+  return Math.max(0, Math.min(end, weekEnd) - Math.max(start, weekStart)) / 36e5;
+}
+
+function sessionEntriesForEmployee(session: SessionLog, employeeId: string) {
+  return session.laborEntries?.filter((entry) => entry.employeeId === employeeId) ?? [];
+}
+
+function legacyEmployeeSessions(sessions: SessionLog[], employeeId: string, weekStart: number, weekEnd: number) {
+  return sessions.filter((session) => {
+    const entries = sessionEntriesForEmployee(session, employeeId);
+    if (entries.length) {
+      return entries.some((entry) => {
+        const end = entry.endedAt ? new Date(entry.endedAt).getTime() : Date.now();
+        return new Date(entry.startedAt).getTime() < weekEnd && end > weekStart;
+      });
+    }
+    const start = new Date(session.startedAt).getTime();
+    const end = session.endedAt ? new Date(session.endedAt).getTime() : Date.now();
+    return session.currentSprayerId === employeeId && start < weekEnd && end > weekStart;
+  });
+}
+
+function employeeSessionHours(sessions: SessionLog[], employeeId: string, weekStart: number, weekEnd: number) {
+  return sessions.reduce((sum, session) => {
+    const entries = sessionEntriesForEmployee(session, employeeId);
+    if (entries.length) {
+      return sum + entries.reduce(
+        (entrySum, entry) => entrySum + overlapHours(entry.startedAt, entry.endedAt, weekStart, weekEnd),
+        0,
+      );
+    }
+    return session.currentSprayerId === employeeId
+      ? sum + overlapHours(session.startedAt, session.endedAt, weekStart, weekEnd)
+      : sum;
+  }, 0);
+}
 
 export function computeWeeklyPay(
   employees: Employee[],
   sessions: SessionLog[],
   weekAnchor: Date,
+  timeEntries: EmployeeTimeEntry[] = [],
 ): EmployeePay[] {
-  const s = startOfWeek(weekAnchor).getTime();
-  const e = endOfWeek(weekAnchor).getTime();
-  return employees.map((emp) => {
-    const wk = sessions.filter((sess) => {
-      if (sess.laborEntries?.length) {
-        return sess.laborEntries.some((entry) => {
-          if (entry.employeeId !== emp.id) return false;
-          const start = new Date(entry.startedAt).getTime();
-          const end = entry.endedAt ? new Date(entry.endedAt).getTime() : Date.now();
-          return start < e && end > s;
-        });
-      }
-      const t = new Date(sess.startedAt).getTime();
-      return sess.currentSprayerId === emp.id && t >= s && t < e;
+  const weekStart = startOfWeek(weekAnchor).getTime();
+  const weekEnd = endOfWeek(weekAnchor).getTime();
+  return employees.map((employee) => {
+    const clockEntries = timeEntries.filter((entry) => {
+      if (entry.employeeId !== employee.id) return false;
+      const start = new Date(entry.clockedInAt).getTime();
+      const end = entry.clockedOutAt ? new Date(entry.clockedOutAt).getTime() : Date.now();
+      return start < weekEnd && end > weekStart;
     });
-    const hours = wk.reduce((sum, sess) => {
-      const entries = sess.laborEntries?.filter((entry) => entry.employeeId === emp.id);
-      if (!entries?.length) return sum + (sess.currentSprayerId === emp.id ? sessionHours(sess) : 0);
-      return sum + entries.reduce((entrySum, entry) => {
-        const start = new Date(entry.startedAt).getTime();
-        const end = entry.endedAt ? new Date(entry.endedAt).getTime() : Date.now();
-        const overlap = Math.max(0, Math.min(end, e) - Math.max(start, s));
-        return entrySum + overlap / 36e5;
-      }, 0);
-    }, 0);
-    if (emp.payType === "salary") {
-      const weekly = (emp.annualSalary ?? 0) / 52;
-      return { employee: emp, hours, regularHours: hours, overtimeHours: 0, gross: weekly, sessionCount: wk.length };
+    const hasClockData = clockEntries.length > 0;
+    const legacySessions = hasClockData
+      ? []
+      : legacyEmployeeSessions(sessions, employee.id, weekStart, weekEnd);
+    const hours = hasClockData
+      ? clockEntries.reduce((sum, entry) => sum + overlapHours(entry.clockedInAt, entry.clockedOutAt, weekStart, weekEnd), 0)
+      : employeeSessionHours(legacySessions, employee.id, weekStart, weekEnd);
+    const workedThisWeek = clockEntries.filter((entry) => {
+      const start = new Date(entry.clockedInAt).getTime();
+      return start >= weekStart && start < weekEnd;
+    });
+    const days = new Set(workedThisWeek.map((entry) => new Date(entry.clockedInAt).toLocaleDateString())).size;
+    const sets = workedThisWeek.reduce((sum, entry) => sum + Math.max(0, entry.setsSprayed ?? 0), 0);
+
+    if (employee.payType === "salary") {
+      return {
+        employee, hours, regularHours: hours, overtimeHours: 0, days, sets,
+        gross: (employee.annualSalary ?? 0) / 52,
+        sessionCount: hasClockData ? clockEntries.length : legacySessions.length,
+      };
     }
-    const reg = Math.min(40, hours);
-    const ot = Math.max(0, hours - 40);
-    const rate = emp.hourlyRate ?? 0;
-    const otRate = emp.overtimeRate ?? rate * 1.5;
+    if (employee.payType === "daily") {
+      return {
+        employee, hours, regularHours: 0, overtimeHours: 0, days, sets,
+        gross: days * (employee.dailyRate ?? 0),
+        sessionCount: hasClockData ? clockEntries.length : legacySessions.length,
+      };
+    }
+    if (employee.payType === "per_set") {
+      return {
+        employee, hours, regularHours: 0, overtimeHours: 0, days, sets,
+        gross: sets * (employee.perSetRate ?? 0),
+        sessionCount: hasClockData ? clockEntries.length : legacySessions.length,
+      };
+    }
+
+    const regularHours = Math.min(40, hours);
+    const overtimeHours = Math.max(0, hours - 40);
+    const rate = employee.hourlyRate ?? 0;
+    const overtimeRate = employee.overtimeRate ?? rate * 1.5;
     return {
-      employee: emp,
-      hours,
-      regularHours: reg,
-      overtimeHours: ot,
-      gross: reg * rate + ot * otRate,
-      sessionCount: wk.length,
+      employee, hours, regularHours, overtimeHours, days, sets,
+      gross: regularHours * rate + overtimeHours * overtimeRate,
+      sessionCount: hasClockData ? clockEntries.length : legacySessions.length,
     };
   });
 }
