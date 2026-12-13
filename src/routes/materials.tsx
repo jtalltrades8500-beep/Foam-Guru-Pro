@@ -1,20 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { StatusBadge } from "@/components/status-badge";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { BrandCombobox, type BrandSelection } from "@/components/brand-combobox";
 import { FoamSpecCard } from "@/components/foam-spec-card";
+import { searchCatalog, type FoamCatalogEntry } from "@/lib/foam-catalog";
 import { fmtMoney, fmtNum } from "@/lib/calc";
-import { AlertTriangle, Wrench, Plus } from "lucide-react";
+import { AlertTriangle, Wrench, Plus, Search, X } from "lucide-react";
 import type { FoamProduct, MaterialLot } from "@/lib/seed";
 import { toast } from "sonner";
 
@@ -26,23 +27,110 @@ export const Route = createFileRoute("/materials")({
 function MaterialsPage() {
   const { state, set } = useStore();
   const isOwner = state.role === "owner" || state.role === "super_admin";
+  const [materialQuery, setMaterialQuery] = useState("");
+  const [addMaterialOpen, setAddMaterialOpen] = useState(false);
+  const [initialBrand, setInitialBrand] = useState<BrandSelection | null>(null);
+  const filteredMaterials = useMemo(() => {
+    const query = materialQuery.trim().toLocaleLowerCase();
+    if (!query) return state.materials;
+    return state.materials.filter((material) => {
+      const product = state.products.find((item) => item.id === material.productId);
+      return [
+        material.lotNumber,
+        product?.name,
+        product?.manufacturer,
+        product?.type,
+      ].some((value) => value?.toLocaleLowerCase().includes(query));
+    });
+  }, [materialQuery, state.materials, state.products]);
+
+  const catalogMatches = useMemo(
+    () => materialQuery.trim() ? searchCatalog(materialQuery, 8) : [],
+    [materialQuery],
+  );
+  const canAddCustomBrand = materialQuery.trim().length > 1 && !catalogMatches.some(
+    (entry) => `${entry.brand} ${entry.product}`.toLocaleLowerCase() === materialQuery.trim().toLocaleLowerCase(),
+  );
+
+  function addCatalogProduct(entry: FoamCatalogEntry) {
+    setInitialBrand({ brand: entry.brand, product: entry.product, type: entry.type, fromCatalog: true });
+    setAddMaterialOpen(true);
+  }
+
+  function addCustomBrand(type: BrandSelection["type"]) {
+    const query = materialQuery.trim();
+    setInitialBrand({ brand: query, product: query, type, fromCatalog: false });
+    setAddMaterialOpen(true);
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Materials & Equipment"
         subtitle="Track A/B sets, lot numbers, and machine service intervals."
-        actions={<AddMaterialSheet />}
+        actions={<Button size="sm" className="gap-1" onClick={() => { setInitialBrand(null); setAddMaterialOpen(true); }}><Plus className="h-4 w-4" /> Add material</Button>}
       />
       <Tabs defaultValue="inventory">
         <TabsList><TabsTrigger value="inventory">Inventory</TabsTrigger><TabsTrigger value="equipment">Equipment</TabsTrigger></TabsList>
         <TabsContent value="inventory" className="mt-4">
+          <div className="mb-4 space-y-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  aria-label="Search material inventory"
+                  placeholder="Search by product, brand, or lot number…"
+                  value={materialQuery}
+                  onChange={(event) => setMaterialQuery(event.target.value)}
+                  className="pl-9 pr-10"
+                />
+                {materialQuery && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Clear material search"
+                    className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2"
+                    onClick={() => setMaterialQuery("")}
+                  ><X className="h-4 w-4" /></Button>
+                )}
+              </div>
+              <div className="text-xs text-muted-foreground" aria-live="polite">
+                Showing {filteredMaterials.length} of {state.materials.length} material lots
+              </div>
+              {materialQuery.trim() && (catalogMatches.length > 0 || canAddCustomBrand) && (
+                <Card className="p-3 space-y-2">
+                  <div className="text-sm font-semibold">Find products to add</div>
+                  {catalogMatches.map((entry) => (
+                    <div key={`${entry.brand}:${entry.product}`} className="flex items-center justify-between gap-3 border-t border-border/50 pt-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium truncate">{entry.product}</div>
+                        <div className="text-xs text-muted-foreground truncate">{entry.brand} · {entry.type}</div>
+                      </div>
+                      <Button type="button" size="sm" variant="outline" onClick={() => addCatalogProduct(entry)}>Add lot</Button>
+                    </div>
+                  ))}
+                  {canAddCustomBrand && (
+                    <div className="border-t border-border/50 pt-2">
+                      <div className="text-xs text-muted-foreground mb-2">
+                        Not in the catalog? Add “{materialQuery.trim()}” as a custom product. Foam Guru will try to find its specs.
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="button" size="sm" variant="outline" onClick={() => addCustomBrand("closed-cell")}>Add as closed-cell</Button>
+                        <Button type="button" size="sm" variant="outline" onClick={() => addCustomBrand("open-cell")}>Add as open-cell</Button>
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              )}
+            </div>
           {state.materials.length === 0 && (
             <Card className="p-6 border-dashed text-center text-sm text-muted-foreground">
               No material lots yet. Tap <b>Add material</b> to search a brand and let AI pull the spec sheet.
             </Card>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {state.materials.map((m) => {
+            {filteredMaterials.map((m) => {
               const p = state.products.find((p) => p.id === m.productId);
               const pct = (m.gallonsRemaining / m.gallonsTotal) * 100;
               const low = m.gallonsRemaining < m.reorderLevel;
@@ -69,6 +157,11 @@ function MaterialsPage() {
               );
             })}
           </div>
+          {state.materials.length > 0 && filteredMaterials.length === 0 && (
+            <Card className="mt-3 p-6 border-dashed text-center text-sm text-muted-foreground">
+              No material lots match “{materialQuery}”. Try a different product, brand, or lot number.
+            </Card>
+          )}
         </TabsContent>
         <TabsContent value="equipment" className="mt-4">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -97,21 +190,62 @@ function MaterialsPage() {
                       {e.issues.map((iss) => <li key={iss} className="flex items-start gap-1.5 text-caution"><Wrench className="h-3 w-3 mt-0.5" />{iss}</li>)}
                     </ul>
                   )}
+                  {isOwner && <div className="mt-4 border-t border-border/50 pt-3 space-y-2">
+                    <div className="grid gap-1"><Label className="text-[10px] uppercase">Next service at (hours)</Label>
+                      <Input type="number" min={e.runtimeHours} value={e.nextServiceHours} onChange={(event) => {
+                        const nextServiceHours = Math.max(e.runtimeHours, Number(event.target.value) || e.runtimeHours);
+                        set((s) => ({ ...s, equipment: s.equipment.map((item) => item.id === e.id ? { ...item, nextServiceHours, status: item.status === "needs_repair" ? item.status : item.runtimeHours >= nextServiceHours ? "service_due" : "ok" } : item) }));
+                      }} />
+                    </div>
+                    <Button size="sm" variant="outline" className="w-full" onClick={() => {
+                      set((s) => ({ ...s, equipment: s.equipment.map((item) => item.id === e.id ? {
+                        ...item,
+                        lastServiced: new Date().toISOString(),
+                        status: item.status === "needs_repair" ? item.status : item.runtimeHours >= item.nextServiceHours ? "service_due" : "ok",
+                      } : item) }));
+                      toast.success(`Service record saved for ${e.name}`);
+                    }}>Log service</Button>
+                  </div>}
                 </Card>
               );
             })}
           </div>
         </TabsContent>
       </Tabs>
+      <AddMaterialSheet
+        open={addMaterialOpen}
+        onOpenChange={setAddMaterialOpen}
+        initialBrand={initialBrand}
+      />
     </div>
   );
 
-  function AddMaterialSheet() {
-    const [open, setOpen] = useState(false);
-    const [brand, setBrand] = useState<BrandSelection | null>(null);
+}
+
+function AddMaterialSheet({
+  open,
+  onOpenChange,
+  initialBrand,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialBrand: BrandSelection | null;
+}) {
+    const { state, set } = useStore();
+    const isOwner = state.role === "owner" || state.role === "super_admin";
+    const [brand, setBrand] = useState<BrandSelection | null>(initialBrand);
     const [lotNumber, setLotNumber] = useState("");
     const [gallons, setGallons] = useState("110");
     const [costPerGallon, setCostPerGallon] = useState("");
+
+    useEffect(() => {
+      if (open) {
+        setBrand(initialBrand);
+        setLotNumber("");
+        setGallons("110");
+        setCostPerGallon("");
+      }
+    }, [open, initialBrand]);
 
     const save = () => {
       if (!brand) return toast.error("Pick a foam brand");
@@ -157,7 +291,7 @@ function MaterialsPage() {
         materials: [lot, ...s.materials],
       }));
       toast.success(`Added lot ${lot.lotNumber} — ${brand.product}`);
-      setOpen(false);
+      onOpenChange(false);
       setBrand(null);
       setLotNumber("");
       setGallons("110");
@@ -165,10 +299,7 @@ function MaterialsPage() {
     };
 
     return (
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger asChild>
-          <Button size="sm" className="gap-1"><Plus className="h-4 w-4" /> Add material</Button>
-        </SheetTrigger>
+      <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
           <SheetHeader>
             <SheetTitle>New material lot</SheetTitle>
@@ -178,9 +309,15 @@ function MaterialsPage() {
               <Label>Brand & product</Label>
               <BrandCombobox value={brand} onSelect={setBrand} />
               {brand && !brand.fromCatalog && (
-                <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                  <Badge variant="outline" className="text-[10px]">Custom</Badge>
-                  Not in catalog — AI will still attempt a spec lookup.
+                <div className="space-y-2 rounded-md border border-border/50 p-3">
+                  <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                    <Badge variant="outline" className="text-[10px]">Custom</Badge>
+                    Not in catalog — Foam Guru will attempt a spec lookup.
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1"><Label className="text-xs">Brand / manufacturer</Label><Input value={brand.brand} onChange={(event) => setBrand({ ...brand, brand: event.target.value })} /></div>
+                    <div className="space-y-1"><Label className="text-xs">Product</Label><Input value={brand.product} onChange={(event) => setBrand({ ...brand, product: event.target.value })} /></div>
+                  </div>
                 </div>
               )}
             </div>
@@ -210,7 +347,6 @@ function MaterialsPage() {
         </SheetContent>
       </Sheet>
     );
-  }
 }
 
 function SpecInline({ brand, product }: { brand: string; product: string }) {

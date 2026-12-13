@@ -19,6 +19,7 @@ const KIND_ICON = {
   material_stale: Clock,
   job_attention: AlertTriangle,
   crew_inactive: Users,
+  estimate_followup: Clock,
 } as const;
 
 const SEV_STYLE: Record<ReminderSeverity, { chip: string; dot: string; label: string }> = {
@@ -36,6 +37,8 @@ function RemindersPage() {
     products: state.products,
     customers: state.customers,
     crew: state.crew,
+    estimates: state.estimates,
+    notifications: state.settings.notifications,
   });
 
   const groups: Array<{ key: string; label: string; items: Reminder[] }> = [
@@ -43,6 +46,7 @@ function RemindersPage() {
     { key: "eq", label: "Equipment Maintenance", items: reminders.filter((r) => r.kind === "equipment_service") },
     { key: "mat", label: "Materials", items: reminders.filter((r) => r.kind === "material_low" || r.kind === "material_stale") },
     { key: "crew", label: "Crew", items: reminders.filter((r) => r.kind === "crew_inactive") },
+    { key: "estimates", label: "Estimate follow-ups", items: reminders.filter((r) => r.kind === "estimate_followup") },
   ];
 
   const counts = {

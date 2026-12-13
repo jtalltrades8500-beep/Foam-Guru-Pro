@@ -24,14 +24,14 @@ export function InviteDialog({ trigger }: { trigger?: React.ReactNode }) {
     setBusy(true);
     try {
       const res = await invite({ data: { email: clean, role, sendEmail: true } });
-      if (res.merged && res.emailSent) toast.success(`Linked existing account · magic link sent to ${clean}`);
-      else if (res.merged) toast.success(`Linked existing account for ${clean}`);
+      if (res.merged && res.emailSent) toast.success(`Linked existing account · invite sent to ${clean}`);
+      else if (res.merged && res.existed) toast.success(`Linked existing account for ${clean}. No email was sent.`);
       else if (res.emailSent) toast.success(`Invite sent to ${clean}`);
       else toast.warning(`Added · email failed: ${res.emailError ?? "unknown"}`);
       setEmail("");
       setOpen(false);
-    } catch (err: any) {
-      toast.error(err?.message ?? "Invite failed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Invite failed");
     } finally {
       setBusy(false);
     }
@@ -49,7 +49,7 @@ export function InviteDialog({ trigger }: { trigger?: React.ReactNode }) {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Invite a team member</DialogTitle>
-          <DialogDescription>They'll get an email link to sign in. Existing accounts merge automatically.</DialogDescription>
+          <DialogDescription>New accounts receive an email invitation. Existing accounts get the selected role; no email is sent to them.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3 py-2">
           <div className="space-y-1.5">

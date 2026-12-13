@@ -30,16 +30,18 @@ export function evaluateReadiness(input: {
   bHoseF: number;
   aPsi: number;
   bPsi: number;
+  thresholds?: { dewPointSpreadF: number; pressureDeltaPsi: number; hoseDeltaF: number };
 }): Readiness {
+  const thresholds = input.thresholds ?? { dewPointSpreadF: 5, pressureDeltaPsi: 200, hoseDeltaF: 10 };
   const dp = dewPointF(input.ambientF, input.rh);
   const spread = input.substrateF - dp;
   const reasons: string[] = [];
   let level: 0 | 1 | 2 = 0;
 
-  if (spread < 5) {
-    reasons.push(`Substrate is only ${spread.toFixed(1)}°F above dew point (need ≥ 5°F).`);
+  if (spread < thresholds.dewPointSpreadF) {
+    reasons.push(`Substrate is only ${spread.toFixed(1)}°F above dew point (need ≥ ${thresholds.dewPointSpreadF}°F).`);
     level = 2;
-  } else if (spread < 8) {
+  } else if (spread < thresholds.dewPointSpreadF + 3) {
     reasons.push(`Substrate-to-dew-point spread is tight at ${spread.toFixed(1)}°F.`);
     level = Math.max(level, 1) as 0 | 1 | 2;
   } else {
@@ -58,8 +60,8 @@ export function evaluateReadiness(input: {
   }
 
   const hoseDelta = Math.abs(input.aHoseF - input.bHoseF);
-  if (hoseDelta > 10) {
-    reasons.push(`Hose temperature delta is ${hoseDelta}°F — should be within 10°F.`);
+  if (hoseDelta > thresholds.hoseDeltaF) {
+    reasons.push(`Hose temperature delta is ${hoseDelta}°F — should be within ${thresholds.hoseDeltaF}°F.`);
     level = Math.max(level, 1) as 0 | 1 | 2;
   }
   if (input.aHoseF < 115 || input.bHoseF < 115) {
@@ -68,10 +70,10 @@ export function evaluateReadiness(input: {
   }
 
   const psiDelta = Math.abs(input.aPsi - input.bPsi);
-  if (psiDelta > 200) {
+  if (psiDelta > thresholds.pressureDeltaPsi) {
     reasons.push(`Static pressure delta ${psiDelta} psi is high — inspect strainers and pumps.`);
     level = 2;
-  } else if (psiDelta > 100) {
+  } else if (psiDelta > thresholds.pressureDeltaPsi / 2) {
     reasons.push(`Pressure delta ${psiDelta} psi is elevated — watch trigger dynamics.`);
     level = Math.max(level, 1) as 0 | 1 | 2;
   }

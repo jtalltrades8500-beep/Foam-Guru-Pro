@@ -51,14 +51,10 @@ function roleBadgeClass(r: "super_admin" | "owner" | "field") {
   if (r === "owner") return "bg-secondary/20 text-secondary";
   return "bg-accent text-foreground";
 }
-
 export function AppShell({ children, userEmail }: { children: React.ReactNode; userEmail?: string | null }) {
-  const { state, set } = useStore();
+  const { state, set, syncStatus, syncError, storageError } = useStore();
   const router = useRouter();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const [online, setOnline] = useState(true);
-
-  useHookOnline(setOnline);
 
   const viewIsOwner = state.role === "owner" || state.role === "super_admin";
   const nav = NAV.filter((n) => !n.ownerOnly || viewIsOwner);
@@ -69,6 +65,7 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
   const reminders = buildReminders({
     jobs: state.jobs, equipment: state.equipment, materials: state.materials,
     products: state.products, customers: state.customers, crew: state.crew,
+    estimates: state.estimates, notifications: state.settings.notifications,
   });
   const urgentCount = reminders.filter((r) => r.severity !== "info").length;
   const isSuperAdmin = state.actualRole === "super_admin";
@@ -114,9 +111,10 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
         </nav>
         <div className="p-3 border-t border-border/60">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className={cn("h-2 w-2 rounded-full", online ? "bg-ready" : "bg-caution")} />
-            {online ? "Online — synced" : "Offline — queued"}
+            <span className={cn("h-2 w-2 rounded-full", syncStatus === "synced" ? "bg-ready" : "bg-caution")} />
+            {syncStatus === "syncing" ? "Syncing…" : syncStatus === "synced" ? "Changes synced" : syncStatus === "loading" ? "Loading shared data…" : "Local changes only"}
           </div>
+          {(storageError || syncError) && <div title={[storageError, syncError].filter(Boolean).join(" · ")} className="text-[10px] text-caution mt-1 truncate">{storageError ?? syncError}</div>}
           <div className="text-[10px] text-muted-foreground mt-1">v0.1 · Demo Mode</div>
         </div>
       </aside>
@@ -254,25 +252,3 @@ export function AppShell({ children, userEmail }: { children: React.ReactNode; u
     </div>
   );
 }
-
-function useHookOnline(setOnline: (v: boolean) => void) {
-  useOnMount(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
-    return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
-    };
-  });
-}
-
-function useOnMount(fn: () => void | (() => void)) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffectOnce(fn);
-}
-
-// separated to keep imports tidy
-import { useEffect as useEffectOnce } from "react";

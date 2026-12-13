@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fmtMoney, fmtPct } from "@/lib/calc";
-import { REVENUE_HISTORY, YIELD_HISTORY } from "@/lib/seed";
+import { startOfWeek } from "@/lib/payroll";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, LineChart, Line,
 } from "recharts";
@@ -24,14 +24,65 @@ function ReportsPage() {
   const { state } = useStore();
   const [range, setRange] = useState("30");
 
-  const completed = state.jobs.filter((j) => j.status === "completed");
+  const now = new Date();
+  const rangeStart = new Date(now);
+  if (range === "ytd") rangeStart.setMonth(0, 1);
+  else rangeStart.setDate(rangeStart.getDate() - Number(range) + 1);
+  rangeStart.setHours(0, 0, 0, 0);
+  const inRange = (date: string) => {
+    const time = new Date(date).getTime();
+    return Number.isFinite(time) && time >= rangeStart.getTime() && time <= now.getTime();
+  };
+  const jobsInRange = state.jobs.filter((j) => inRange(j.completedAt ?? j.scheduledFor));
+  const completed = jobsInRange.filter((j) => j.status === "completed");
   const revenue = completed.reduce((s, j) => s + j.quotedPrice, 0);
-  const cost = completed.reduce((s, j) => s + (j.actualCost ?? 0), 0);
-  const profit = revenue - cost;
-  const margin = revenue > 0 ? (profit / revenue) * 100 : 0;
-  const avgYield = completed.length ? completed.reduce((s, j) => s + (j.yieldPct ?? 0), 0) / completed.length : 0;
+  const recordedCosts = completed.filter((j) => j.actualCost != null);
+  const cost = recordedCosts.reduce((s, j) => s + (j.actualCost ?? 0), 0);
+  const costedRevenue = recordedCosts.reduce((s, j) => s + j.quotedPrice, 0);
+  const profit = costedRevenue - cost;
+  const margin = costedRevenue > 0 ? (profit / costedRevenue) * 100 : 0;
+  const yieldJobs = completed.filter((j) => j.yieldPct != null);
+  const avgYield = yieldJobs.length ? yieldJobs.reduce((s, j) => s + (j.yieldPct ?? 0), 0) / yieldJobs.length : 0;
   const totalGal = completed.reduce((s, j) => s + (j.gallonsUsed ?? 0), 0);
-  const callbacks = state.jobs.filter((j) => j.status === "needs_attention").length;
+  const callbacks = jobsInRange.filter((j) => j.status === "needs_attention").length;
+  const weekly = range === "7";
+  const chartMap = new Map<string, { week: string; revenue: number; cost: number; yield: number; yieldCount: number }>();
+  for (const job of completed) {
+    const date = new Date(job.completedAt ?? job.scheduledFor);
+    const bucket = weekly ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : startOfWeek(date);
+    const key = bucket.toISOString().slice(0, 10);
+    const label = bucket.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const row = chartMap.get(key) ?? { week: label, revenue: 0, cost: 0, yield: 0, yieldCount: 0 };
+    row.revenue += job.quotedPrice;
+    row.cost += job.actualCost ?? 0;
+    if (job.yieldPct != null) { row.yield += job.yieldPct; row.yieldCount += 1; }
+    chartMap.set(key, row);
+  }
+  const chartData = [...chartMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => ({
+    ...row,
+    yield: row.yieldCount ? row.yield / row.yieldCount : 0,
+    target: 95,
+  }));
+  const costCoverage = `${recordedCosts.length}/${completed.length} jobs have recorded costs`;
+
+  function exportCsv() {
+    const headers = ["Job", "Customer", "Completed", "Status", "Revenue", "Actual cost", "Profit", "Yield %", "Gallons"];
+    const rows = completed.map((job) => {
+      const customer = state.customers.find((c) => c.id === job.customerId)?.name ?? "";
+      return [
+        job.code, customer, job.completedAt ?? job.scheduledFor, job.status,
+        job.quotedPrice, job.actualCost ?? "", job.actualCost == null ? "" : job.quotedPrice - job.actualCost,
+        job.yieldPct ?? "", job.gallonsUsed ?? "",
+      ];
+    });
+    const csv = [headers, ...rows].map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `foam-guru-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="space-y-5">
@@ -49,7 +100,7 @@ function ReportsPage() {
                 <SelectItem value="ytd">Year to date</SelectItem>
               </SelectContent>
             </Select>
-            <Button size="sm" variant="outline" onClick={() => toast.success("Export queued")}><FileDown className="h-4 w-4" /> Export</Button>
+            <Button size="sm" variant="outline" onClick={exportCsv}><FileDown className="h-4 w-4" /> Export CSV</Button>
             <Button size="sm" variant="outline" onClick={() => { window.print(); toast("Print dialog opened"); }}><Printer className="h-4 w-4" /> Print</Button>
           </>
         }
@@ -57,9 +108,9 @@ function ReportsPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <KpiCard label="Revenue" value={fmtMoney(revenue)} icon={DollarSign} tone="secondary" />
-        <KpiCard label="Cost" value={fmtMoney(cost)} icon={Package} />
-        <KpiCard label="Gross profit" value={fmtMoney(profit)} icon={TrendingUp} tone="primary" />
-        <KpiCard label="Margin" value={fmtPct(margin, 1)} icon={TrendingUp} tone="primary" />
+        <KpiCard label="Recorded cost" value={fmtMoney(cost)} icon={Package} hint={costCoverage} />
+        <KpiCard label="Profit (jobs with costs)" value={fmtMoney(profit)} icon={TrendingUp} tone="primary" hint="Excludes jobs without cost data" />
+        <KpiCard label="Margin (jobs with costs)" value={fmtPct(margin, 1)} icon={TrendingUp} tone="primary" />
         <KpiCard label="Avg yield" value={fmtPct(avgYield, 1)} icon={Gauge} tone="secondary" />
         <KpiCard label="Callbacks" value={String(callbacks)} icon={Gauge} tone={callbacks > 0 ? "danger" : "default"} />
       </div>
@@ -69,7 +120,7 @@ function ReportsPage() {
           <h3 className="font-bold mb-3">Revenue vs cost</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={REVENUE_HISTORY}>
+              <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
                 <XAxis dataKey="week" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
                 <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(v) => `$${v / 1000}k`} />
@@ -84,7 +135,7 @@ function ReportsPage() {
           <h3 className="font-bold mb-3">Yield trend</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={YIELD_HISTORY}>
+              <LineChart data={chartData.filter((point) => point.yieldCount > 0)}>
                 <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
                 <XAxis dataKey="day" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
                 <YAxis domain={[75, 100]} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
@@ -115,15 +166,15 @@ function ReportsPage() {
                   <td className="py-2 pr-3 font-semibold">{j.code}</td>
                   <td className="py-2 pr-3 text-muted-foreground truncate max-w-[200px]">{c?.name}</td>
                   <td className="py-2 pr-3 text-right">{fmtMoney(j.quotedPrice)}</td>
-                  <td className="py-2 pr-3 text-right text-muted-foreground">{fmtMoney(j.actualCost ?? 0)}</td>
-                  <td className={"py-2 pr-3 text-right font-bold " + (p > 0 ? "text-ready" : "text-danger")}>{fmtMoney(p)}</td>
-                  <td className="py-2 text-right">{fmtPct(j.yieldPct ?? 0, 0)}</td>
+                  <td className="py-2 pr-3 text-right text-muted-foreground">{j.actualCost == null ? "—" : fmtMoney(j.actualCost)}</td>
+                  <td className={"py-2 pr-3 text-right font-bold " + (j.actualCost == null ? "text-muted-foreground" : p > 0 ? "text-ready" : "text-danger")}>{j.actualCost == null ? "—" : fmtMoney(p)}</td>
+                  <td className="py-2 text-right">{j.yieldPct == null ? "—" : fmtPct(j.yieldPct, 0)}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        <div className="mt-3 text-[11px] text-muted-foreground">Total gallons consumed on completed jobs: {totalGal}</div>
+        <div className="mt-3 text-[11px] text-muted-foreground">Total gallons consumed: {totalGal} · {costCoverage} · Range starts {rangeStart.toLocaleDateString()}</div>
       </Card>
     </div>
   );

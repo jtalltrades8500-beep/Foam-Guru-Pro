@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { toast } from "sonner";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, Database } from "lucide-react";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({ meta: [{ title: "Settings — Foam Guru" }] }),
@@ -17,26 +17,35 @@ export const Route = createFileRoute("/settings")({
 });
 
 function SettingsPage() {
-  const { state, set, reset } = useStore();
+  const { state, set, loadDemoData, syncStatus } = useStore();
   const s = state.settings;
+  const canLoadDemo = syncStatus === "synced" && !state.jobs.length && !state.customers.length && !state.crew.length && !state.materials.length && !state.estimates.length && !state.sessions.length;
+
+  function loadSamples() {
+    if (!canLoadDemo) {
+      toast.error("Sample data can only be loaded into an empty workspace.");
+      return;
+    }
+    if (!window.confirm("Add example jobs, customers, crew, materials, and estimates to this empty workspace? Existing records will not be overwritten.")) return;
+    if (loadDemoData()) toast.success("Sample data loaded");
+    else toast.error("Workspace changed before sample data could be loaded. Try again.");
+  }
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Settings"
         subtitle="Company, thresholds, notifications, billing."
-        actions={
-          <Button size="sm" variant="outline" onClick={() => { reset(); toast("Demo data reset"); }}>
-            <RotateCcw className="h-4 w-4" /> Reset demo
-          </Button>
-        }
+        actions={<Button size="sm" variant="outline" disabled={!canLoadDemo} onClick={loadSamples}>
+          <Database className="h-4 w-4" /> Load sample data
+        </Button>}
       />
 
       <Card className="p-5 border-border/50">
         <h3 className="font-bold mb-3">Company profile</h3>
         <div className="grid gap-3 md:grid-cols-2">
           <div><Label className="text-xs">Company name</Label><Input value={state.companyName} onChange={(e) => set((st) => ({ ...st, companyName: e.target.value }))} /></div>
-          <div><Label className="text-xs">HQ city</Label><Input defaultValue="Lafayette, LA" /></div>
+          <div><Label className="text-xs">HQ city</Label><Input value={state.company.city ?? ""} placeholder="City, State" onChange={(e) => set((st) => ({ ...st, company: { ...st.company, city: e.target.value } }))} /></div>
         </div>
       </Card>
 

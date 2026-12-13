@@ -4,8 +4,8 @@ export const Route = createFileRoute("/api/transcribe")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const key = process.env.LOVABLE_API_KEY;
-        if (!key) return new Response("Missing LOVABLE_API_KEY", { status: 500 });
+        const key = process.env.OPENAI_API_KEY;
+        if (!key) return new Response("Missing OPENAI_API_KEY. Add it as a server-side deployment secret.", { status: 500 });
 
         const inbound = await request.formData();
         const file = inbound.get("file");
@@ -22,10 +22,10 @@ export const Route = createFileRoute("/api/transcribe")({
           type === "audio/ogg" ? "ogg" : "webm";
 
         const upstream = new FormData();
-        upstream.append("model", "openai/gpt-4o-mini-transcribe");
+        upstream.append("model", "gpt-4o-mini-transcribe");
         upstream.append("file", file, `recording.${ext}`);
 
-        const res = await fetch("https://ai.gateway.lovable.dev/v1/audio/transcriptions", {
+        const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
           method: "POST",
           headers: { Authorization: `Bearer ${key}` },
           body: upstream,

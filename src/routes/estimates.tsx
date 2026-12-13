@@ -35,7 +35,12 @@ function EstimatesPage() {
         actions={
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild><Button size="sm" className="gradient-primary text-primary-foreground font-bold"><Plus className="h-4 w-4" /> New Estimate</Button></SheetTrigger>
-            <NewEstimateSheet onCreate={(e) => { set((s) => ({ ...s, estimates: [e, ...s.estimates] })); setOpen(false); toast.success(`${e.code} created`); }} />
+            <NewEstimateSheet onCreate={(e, compose) => {
+              set((s) => ({ ...s, estimates: [e, ...s.estimates] }));
+              setOpen(false);
+              toast.success(`${e.code} saved as a draft`);
+              if (compose) composeEstimateEmail(e, state.customers.find((c) => c.id === e.customerId)?.email);
+            }} />
           </Sheet>
         }
       />
@@ -61,6 +66,12 @@ function EstimatesPage() {
                   <div className="text-xl font-black">{fmtMoney(e.total)}</div>
                 </div>
                 <div className="flex gap-1">
+                  {e.status === "draft" && <Button size="sm" variant="ghost" onClick={() => composeEstimateEmail(e, c?.email)}>Compose email</Button>}
+                  {e.status === "draft" && <Button size="sm" variant="outline" onClick={() => {
+                    if (!confirm("Only mark this estimate sent after you have sent it to the customer.")) return;
+                    set((s) => ({ ...s, estimates: s.estimates.map((x) => x.id === e.id ? { ...x, status: "sent" } : x) }));
+                    toast.success("Estimate marked sent");
+                  }}>Mark sent</Button>}
                   {e.status === "sent" && <Button size="sm" variant="ghost" onClick={() => { set((s) => ({ ...s, estimates: s.estimates.map((x) => x.id === e.id ? { ...x, status: "viewed" } : x) })); toast("Marked viewed"); }}>Mark viewed</Button>}
                   {(e.status === "sent" || e.status === "viewed" || e.status === "draft") && (
                     <Button size="sm" variant="outline" onClick={() => { set((s) => ({ ...s, estimates: s.estimates.map((x) => x.id === e.id ? { ...x, status: "approved" } : x) })); toast.success("Approved"); }}>Approve</Button>
@@ -94,7 +105,7 @@ function EstimatesPage() {
   );
 }
 
-function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
+function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate, compose: boolean) => void }) {
   const { state } = useStore();
   const hasCustomers = state.customers.length > 0;
   const [customerId, setCustomerId] = useState(state.customers[0]?.id ?? "");
@@ -313,8 +324,8 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
         </Card>
       </div>
       <SheetFooter className="grid grid-cols-2 gap-2">
-        <Button variant="outline" onClick={() => onCreate(makeEstimate("draft"))}>Save draft</Button>
-        <Button className="gradient-primary text-primary-foreground font-bold" onClick={() => onCreate(makeEstimate("sent"))}><Send className="h-4 w-4" /> Send</Button>
+        <Button variant="outline" onClick={() => onCreate(makeEstimate("draft"), false)}>Save draft</Button>
+        <Button className="gradient-primary text-primary-foreground font-bold" onClick={() => onCreate(makeEstimate("draft"), true)}><Send className="h-4 w-4" /> Compose email</Button>
       </SheetFooter>
     </SheetContent>
   );
@@ -330,6 +341,23 @@ function NewEstimateSheet({ onCreate }: { onCreate: (e: Estimate) => void }) {
       total: Math.round(total),
     };
   }
+}
+
+function composeEstimateEmail(estimate: Estimate, email?: string) {
+  if (!email) return toast.error("Add an email address to this customer before composing an estimate.");
+  const subject = `Foam Guru estimate ${estimate.code}`;
+  const body = [
+    `Hello,`,
+    ``,
+    `Please review estimate ${estimate.code}.`,
+    ...estimate.areas.map((area) => `${area.name}: ${area.lengthFt} ft × ${area.widthFt} ft × ${area.thicknessIn} in`),
+    ``,
+    `Total: $${estimate.total.toFixed(2)}`,
+    ``,
+    `Thank you.`,
+  ].join("\r\n");
+  window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  toast("Email draft opened. Send it in your email app, then mark the estimate sent.");
 }
 
 function NumF({ label, v, onChange, step = 1 }: { label: string; v: number; onChange: (n: number) => void; step?: number }) {

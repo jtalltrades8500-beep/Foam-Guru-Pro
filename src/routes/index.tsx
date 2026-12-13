@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { REVENUE_HISTORY, YIELD_HISTORY } from "@/lib/seed";
+import { startOfWeek } from "@/lib/payroll";
 import { fmtMoney, fmtNum, fmtPct } from "@/lib/calc";
 import {
   Briefcase, DollarSign, TrendingUp, Gauge, Package, AlertTriangle,
@@ -38,16 +38,59 @@ export function Overview() {
   const live = state.jobs.find((j) => j.status === "in_progress");
   const completed = state.jobs.filter((j) => j.status === "completed");
   const weekJobs = state.jobs.filter((j) => Math.abs(daysDiff(j.scheduledFor)) <= 7);
-  const revenueWeek = completed.reduce((s, j) => s + (j.quotedPrice || 0), 0);
-  const profit = completed.reduce((s, j) => s + ((j.quotedPrice || 0) - (j.actualCost || 0)), 0);
-  const avgYield = completed.length
-    ? completed.reduce((s, j) => s + (j.yieldPct || 0), 0) / completed.length
+  const revenueCompleted = completed.reduce((s, j) => s + (j.quotedPrice || 0), 0);
+  const jobsWithCost = completed.filter((j) => j.actualCost != null);
+  const profitAfterRecordedCosts = jobsWithCost.reduce((s, j) => s + (j.quotedPrice - (j.actualCost ?? 0)), 0);
+  const avgYield = completed.some((j) => j.yieldPct != null)
+    ? completed.filter((j) => j.yieldPct != null).reduce((s, j) => s + (j.yieldPct ?? 0), 0) /
+      completed.filter((j) => j.yieldPct != null).length
     : 0;
   const remainingGallons = state.materials.reduce((s, m) => s + m.gallonsRemaining, 0);
   const callbacks = state.jobs.filter((j) => j.status === "needs_attention").length;
-  const lowMats = state.materials.filter((m) => m.gallonsRemaining < m.reorderLevel);
+  const lowMats = state.settings.notifications.lowMaterial ? state.materials.filter((m) => m.gallonsRemaining <= m.reorderLevel) : [];
   const serviceDue = state.equipment.filter((e) => e.status === "service_due");
-  const followUps = state.estimates.filter((e) => e.status === "sent" || e.status === "viewed");
+  const followUps = state.settings.notifications.estimateFollowup
+    ? state.estimates.filter((e) => (e.status === "sent" || e.status === "viewed") && daysDiff(e.createdAt) >= 3)
+    : [];
+  const twelveWeeksAgo = new Date();
+  twelveWeeksAgo.setDate(twelveWeeksAgo.getDate() - 84);
+  const revenueByWeek = new Map<string, { week: string; revenue: number; recordedCost: number }>();
+  for (const job of completed) {
+    const date = new Date(job.completedAt ?? job.scheduledFor);
+    if (date < twelveWeeksAgo) continue;
+    const bucket = startOfWeek(date);
+    const key = bucket.toISOString().slice(0, 10);
+    const row = revenueByWeek.get(key) ?? {
+      week: bucket.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      revenue: 0,
+      recordedCost: 0,
+    };
+    row.revenue += job.quotedPrice;
+    row.recordedCost += job.actualCost ?? 0;
+    revenueByWeek.set(key, row);
+  }
+  const revenueTrend = [...revenueByWeek.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row);
+  const fourteenDaysAgo = new Date();
+  fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+  const yieldByDay = new Map<string, { day: string; yield: number; count: number; target: number }>();
+  const productionByDay = new Map<string, { day: string; boardFeet: number }>();
+  for (const job of state.jobs) {
+    const date = new Date(job.completedAt ?? job.scheduledFor);
+    if (date < fourteenDaysAgo || date > new Date()) continue;
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const day = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const production = productionByDay.get(key) ?? { day, boardFeet: 0 };
+    production.boardFeet += job.boardFeetInstalled ?? 0;
+    productionByDay.set(key, production);
+    if (job.status === "completed" && job.yieldPct != null) {
+      const yieldRow = yieldByDay.get(key) ?? { day, yield: 0, count: 0, target: 95 };
+      yieldRow.yield += job.yieldPct;
+      yieldRow.count += 1;
+      yieldByDay.set(key, yieldRow);
+    }
+  }
+  const yieldTrend = [...yieldByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => ({ ...row, yield: row.yield / row.count }));
+  const productionTrend = [...productionByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, row]) => row);
 
   const donutData = [
     { name: "Scheduled", value: state.jobs.filter((j) => j.status === "scheduled").length },
@@ -61,7 +104,9 @@ export function Overview() {
   const [email, setEmail] = useState<string | null>(null);
   useEffect(() => {
     setNow(new Date());
+    const clock = window.setInterval(() => setNow(new Date()), 30_000);
     supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? null));
+    return () => window.clearInterval(clock);
   }, []);
   const greeting = now ? greetingFor(now) : "Welcome";
   const dateStr = now ? now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }) : "";
@@ -71,6 +116,11 @@ export function Overview() {
     ?? (email ? email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : (state.role === "owner" ? "Boss" : "Crew"));
   const isSuperAdmin = state.actualRole === "super_admin";
   const subtitleTitle = isSuperAdmin ? "Super Admin · Crew Lead Sprayer" : (state.actualRole === "owner" ? "Owner" : "Field Tech");
+  const activeSession = live ? state.sessions.find((session) => session.jobId === live.id && !session.endedAt) : undefined;
+  const liveMinutes = activeSession ? Math.max(0, Math.floor(((now?.getTime() ?? Date.now()) - new Date(activeSession.startedAt).getTime()) / 60_000)) : 0;
+  const rotationRemaining = activeSession?.rotationStartedAt
+    ? Math.max(0, 30 * 60 - Math.floor(((now?.getTime() ?? Date.now()) - new Date(activeSession.rotationStartedAt).getTime()) / 1000))
+    : null;
 
   return (
     <div className="space-y-6">
@@ -92,9 +142,9 @@ export function Overview() {
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <KpiCard label="Jobs this week" value={String(weekJobs.length)} icon={Briefcase} tone="primary" hint={`${today.length} today`} />
-        {isOwner && <KpiCard label="Revenue (completed)" value={fmtMoney(revenueWeek)} icon={DollarSign} tone="secondary" delta={8.4} />}
-        {isOwner && <KpiCard label="Gross profit" value={fmtMoney(profit)} icon={TrendingUp} tone="primary" delta={4.1} />}
-        <KpiCard label="Avg yield" value={fmtPct(avgYield, 1)} icon={Gauge} tone="secondary" delta={-1.2} hint="vs 95% target" />
+        {isOwner && <KpiCard label="Revenue (completed)" value={fmtMoney(revenueCompleted)} icon={DollarSign} tone="secondary" />}
+        {isOwner && <KpiCard label="Profit (jobs with costs)" value={fmtMoney(profitAfterRecordedCosts)} icon={TrendingUp} tone="primary" hint={`${jobsWithCost.length}/${completed.length} jobs have costs`} />}
+        <KpiCard label="Avg yield" value={fmtPct(avgYield, 1)} icon={Gauge} tone="secondary" hint="vs 95% target" />
         <KpiCard label="Material remaining" value={`${fmtNum(remainingGallons)} gal`} icon={Package} tone="default" hint={`${lowMats.length} lot(s) low`} />
         <KpiCard label="Callbacks" value={String(callbacks)} icon={AlertTriangle} tone={callbacks > 0 ? "danger" : "default"} hint="Needs attention" />
       </div>
@@ -113,7 +163,7 @@ export function Overview() {
               <div className="mt-3 text-lg font-bold">{live.code}</div>
               <div className="text-xs text-muted-foreground truncate">{live.address}</div>
               <div className="mt-4 grid grid-cols-2 gap-3">
-                <Metric label="Trigger time" value="42 min" />
+                <Metric label="Trigger time" value={activeSession ? `${liveMinutes} min` : "Not running"} />
                 <Metric label="Gallons used" value={`${live.gallonsUsed ?? 0}`} />
                 <Metric label="Board feet" value={fmtNum(live.boardFeetInstalled ?? 0)} />
                 <Metric label="Yield" value={fmtPct(live.yieldPct ?? 0, 0)} tone="primary" />
@@ -121,13 +171,13 @@ export function Overview() {
               <div className="mt-4">
                 <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
                   <span>Progress vs target</span>
-                  <span>{Math.round(((live.boardFeetInstalled ?? 0) / live.targetBoardFeet) * 100)}%</span>
+                  <span>{Math.round(((live.boardFeetInstalled ?? 0) / Math.max(1, live.targetBoardFeet)) * 100)}%</span>
                 </div>
-                <Progress value={((live.boardFeetInstalled ?? 0) / live.targetBoardFeet) * 100} />
+                <Progress value={((live.boardFeetInstalled ?? 0) / Math.max(1, live.targetBoardFeet)) * 100} />
               </div>
               <div className="mt-4 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2"><Timer className="h-3.5 w-3.5 text-primary" /> Rotation: 8:42 remaining</div>
-                <div className="text-muted-foreground">A/B Δ: <span className="text-caution font-semibold">120 psi</span></div>
+                <div className="flex items-center gap-2"><Timer className="h-3.5 w-3.5 text-primary" /> Rotation: {rotationRemaining == null ? "Not running" : `${Math.floor(rotationRemaining / 60)}:${String(rotationRemaining % 60).padStart(2, "0")} remaining`}</div>
+                <div className="text-muted-foreground">A/B Δ: <span className="text-caution font-semibold">{live.readinessCheck ? `${Math.abs(live.readinessCheck.aPsi - live.readinessCheck.bPsi)} psi` : "Not recorded"}</span></div>
               </div>
               <Button asChild size="sm" className="w-full mt-4 gradient-primary text-primary-foreground font-bold">
                 <Link to="/field">Open live session</Link>
@@ -188,10 +238,10 @@ export function Overview() {
         {isOwner ? (
           <Card className="lg:col-span-2 p-5 border-border/50">
             <h3 className="font-bold mb-1">Revenue & profit</h3>
-            <p className="text-xs text-muted-foreground mb-4">Last 12 weeks</p>
+            <p className="text-xs text-muted-foreground mb-4">Last 12 weeks · costs reflect entered actuals</p>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={REVENUE_HISTORY}>
+                <AreaChart data={revenueTrend}>
                   <defs>
                     <linearGradient id="rev" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="var(--secondary)" stopOpacity={0.5} />
@@ -207,7 +257,7 @@ export function Overview() {
                   <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(v) => `$${v / 1000}k`} />
                   <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }} formatter={(v: number) => fmtMoney(v)} />
                   <Area dataKey="revenue" stroke="var(--secondary)" fill="url(#rev)" strokeWidth={2} />
-                  <Area dataKey="profit" stroke="var(--primary)" fill="url(#prof)" strokeWidth={2} />
+                  <Area dataKey="recordedCost" name="Recorded cost" stroke="var(--primary)" fill="url(#prof)" strokeWidth={2} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -218,13 +268,12 @@ export function Overview() {
             <p className="text-xs text-muted-foreground mb-4">Board feet installed · last 14 days</p>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={YIELD_HISTORY}>
+                <LineChart data={productionTrend}>
                   <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
                   <XAxis dataKey="day" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
-                  <YAxis domain={[75, 100]} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
+                  <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
                   <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }} />
-                  <Line dataKey="target" stroke="var(--muted-foreground)" strokeDasharray="4 4" dot={false} />
-                  <Line dataKey="yield" stroke="var(--primary)" strokeWidth={2.5} dot={{ r: 3 }} />
+                  <Line dataKey="boardFeet" name="Board feet" stroke="var(--primary)" strokeWidth={2.5} dot={{ r: 3 }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -254,7 +303,7 @@ export function Overview() {
           <p className="text-xs text-muted-foreground mb-4">Actual vs 95% target · last 14 days</p>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={YIELD_HISTORY}>
+              <LineChart data={yieldTrend}>
                 <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
                 <XAxis dataKey="day" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} />
                 <YAxis domain={[75, 100]} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(v) => `${v}%`} />

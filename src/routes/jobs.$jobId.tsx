@@ -14,9 +14,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from "@/components/ui/sheet";
 import { fmtMoney, fmtNum, fmtPct } from "@/lib/calc";
 import { ArrowLeft, MapPin, Phone, Mail, Play, Signature, CheckCircle2, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Job } from "@/lib/seed";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 export const Route = createFileRoute("/jobs/$jobId")({
   head: ({ params }) => ({ meta: [{ title: `Job ${params.jobId} — Foam Guru` }] }),
@@ -37,11 +38,22 @@ function JobDetail() {
   const customer = state.customers.find((c) => c.id === job.customerId);
   const product = state.products.find((p) => p.id === job.productId);
   const crew = job.crewIds.map((id) => state.crew.find((c) => c.id === id)).filter(Boolean);
-  const [closeout, setCloseout] = useState<Record<string, boolean>>({});
+  const sessionEvents = state.sessions
+    .filter((session) => session.jobId === job.id)
+    .flatMap((session) => session.events)
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const closeout = job.closeoutChecklist ?? {};
   const [editOpen, setEditOpen] = useState(false);
-  const done = Object.values(closeout).filter(Boolean).length;
-
-  const items = ["Photos of all sprayed areas", "Customer walk-through complete", "Trim / patch cleanup done", "Material used logged", "Customer signature captured"];
+  const [signatureOpen, setSignatureOpen] = useState(false);
+  const [actualCost, setActualCost] = useState(job.actualCost?.toString() ?? "");
+  const items = [
+    { id: "photos", label: "Photos of all sprayed areas" },
+    { id: "walkthrough", label: "Customer walk-through complete" },
+    { id: "cleanup", label: "Trim / patch cleanup done" },
+    { id: "materials", label: "Material used logged" },
+    { id: "signature", label: "Customer signature captured" },
+  ];
+  const done = items.filter((item) => item.id === "signature" ? !!job.signatureDataUrl : !!closeout[item.id]).length;
 
   return (
     <div className="space-y-5">
@@ -117,17 +129,23 @@ function JobDetail() {
 
         <TabsContent value="readiness" className="mt-4">
           <Card className="p-5 border-border/50 text-sm">
-            <p className="text-muted-foreground">Run the readiness wizard in <Link to="/field" className="text-primary underline">Field Mode</Link> before starting spray. Latest readings are saved back to this job.</p>
+            {job.readinessCheck ? (
+              <div className="space-y-2">
+                <div className="font-semibold">Last check: {job.readinessCheck.status.replaceAll("_", " ")} · {new Date(job.readinessCheck.checkedAt).toLocaleString()}</div>
+                <div className="text-muted-foreground">Ambient {job.readinessCheck.ambientF}°F · Substrate {job.readinessCheck.substrateF}°F · RH {job.readinessCheck.rh}%</div>
+                <div className="text-muted-foreground">Hoses {job.readinessCheck.aHoseF}°F / {job.readinessCheck.bHoseF}°F · Pressure {job.readinessCheck.aPsi} / {job.readinessCheck.bPsi} psi</div>
+              </div>
+            ) : <p className="text-muted-foreground">No readings saved. Run the readiness wizard in <Link to="/field" className="text-primary underline">Field Mode</Link>.</p>}
           </Card>
         </TabsContent>
 
         <TabsContent value="production" className="mt-4">
           <Card className="p-5 border-border/50 text-sm space-y-3">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <Mini label="Theoretical bf/gal" value="~35" />
+              <Mini label="Theoretical bf/gal" value={product ? String(Math.round(product.theoreticalBfPerSet / 110)) : "—"} />
               <Mini label="Actual bf/gal" value={String(Math.round((job.boardFeetInstalled ?? 0) / Math.max(1, (job.gallonsUsed ?? 1))))} />
               <Mini label="Waste %" value={fmtPct(100 - (job.yieldPct ?? 100), 0)} />
-              <Mini label="Pressure Δ (avg)" value="95 psi" />
+              <Mini label="Last pressure Δ" value={job.readinessCheck ? `${Math.abs(job.readinessCheck.aPsi - job.readinessCheck.bPsi)} psi` : "—"} />
             </div>
           </Card>
         </TabsContent>
@@ -137,24 +155,41 @@ function JobDetail() {
             <div className="flex items-center justify-between">
               <div>
                 <div className="font-semibold">{product?.name}</div>
-                <div className="text-xs text-muted-foreground">Lot GP-CC20-8842 · consumed {job.gallonsUsed ?? 0} gal</div>
+                <div className="text-xs text-muted-foreground">
+                  {state.materials.filter((lot) => lot.productId === job.productId).length
+                    ? `${state.materials.filter((lot) => lot.productId === job.productId).length} matching lot(s) · ${job.gallonsUsed ?? 0} gal consumed`
+                    : `No matching inventory lots · ${job.gallonsUsed ?? 0} gal recorded`}
+                </div>
               </div>
               {isOwner && (
-                <div className="text-right"><div className="text-xs text-muted-foreground">Cost</div><div className="font-bold">{fmtMoney((job.gallonsUsed ?? 0) * 13.2)}</div></div>
+                <div className="text-right"><div className="text-xs text-muted-foreground">Recorded cost</div><div className="font-bold">{job.actualCost == null ? "Not entered" : fmtMoney(job.actualCost)}</div></div>
               )}
             </div>
           </Card>
         </TabsContent>
 
         <TabsContent value="photos" className="mt-4">
-          <Card className="p-8 border-border/50 border-dashed text-center text-sm text-muted-foreground">
-            No photos yet. Use Field Mode to capture and attach photos to this job.
+          <Card className="p-5 border-border/50">
+            {job.photos?.length ? <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              {job.photos.map((photo, index) => <img key={index} src={photo} alt={`Job photo ${index + 1}`} className="w-full aspect-video rounded-md object-cover" />)}
+            </div> : <div className="text-center text-sm text-muted-foreground">No photos attached yet.</div>}
+            {job.signatureDataUrl && <div className="mt-4 border-t pt-4"><div className="text-xs text-muted-foreground mb-2">Customer signature</div><img src={job.signatureDataUrl} alt="Customer signature" className="max-h-24 bg-white rounded p-2" /></div>}
           </Card>
         </TabsContent>
 
         <TabsContent value="notes" className="mt-4">
           <Card className="p-5 border-border/50 text-sm">
-            <div className="whitespace-pre-wrap">{job.notes || "No notes yet."}</div>
+            <div className="whitespace-pre-wrap">{job.notes || "No job notes."}</div>
+            <div className="mt-4 space-y-2 border-t border-border/50 pt-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Field session log</div>
+              {sessionEvents.length === 0 ? <div className="text-muted-foreground">No field events logged.</div> : sessionEvents.map((event, index) => (
+                <div key={`${event.at}-${index}`} className="flex gap-3 border-b border-border/40 py-1.5">
+                  <span className="shrink-0 text-xs text-muted-foreground">{new Date(event.at).toLocaleString()}</span>
+                  <span className="shrink-0 text-xs font-semibold">{event.kind}</span>
+                  <span className="min-w-0 break-words">{event.note}</span>
+                </div>
+              ))}
+            </div>
           </Card>
         </TabsContent>
 
@@ -163,9 +198,8 @@ function JobDetail() {
             <Card className="p-5 border-border/50">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                 <Mini label="Revenue" value={fmtMoney(job.quotedPrice)} />
-                <Mini label="Material cost" value={fmtMoney((job.gallonsUsed ?? 0) * 13.2)} />
-                <Mini label="Labor (est)" value={fmtMoney(700)} />
-                <Mini label="Gross profit" value={fmtMoney(job.quotedPrice - ((job.gallonsUsed ?? 0) * 13.2) - 700)} tone="primary" />
+                <Mini label="Actual cost" value={job.actualCost == null ? "Not entered" : fmtMoney(job.actualCost)} />
+                <Mini label="Gross profit" value={job.actualCost == null ? "—" : fmtMoney(job.quotedPrice - job.actualCost)} tone="primary" />
               </div>
             </Card>
           </TabsContent>
@@ -179,23 +213,52 @@ function JobDetail() {
         </div>
         <div className="space-y-2">
           {items.map((it) => (
-            <label key={it} className="flex items-center gap-2 text-sm cursor-pointer">
-              <Checkbox checked={!!closeout[it]} onCheckedChange={(v) => setCloseout((c) => ({ ...c, [it]: !!v }))} />
-              <span className={closeout[it] ? "line-through text-muted-foreground" : ""}>{it}</span>
+            <label key={it.id} className="flex items-center gap-2 text-sm cursor-pointer">
+              <Checkbox
+                checked={it.id === "signature" ? !!job.signatureDataUrl : !!closeout[it.id]}
+                disabled={it.id === "signature"}
+                onCheckedChange={(v) => set((s) => ({ ...s, jobs: s.jobs.map((j) => j.id === job.id ? { ...j, closeoutChecklist: { ...j.closeoutChecklist, [it.id]: !!v } } : j) }))}
+              />
+              <span className={(it.id === "signature" ? !!job.signatureDataUrl : closeout[it.id]) ? "line-through text-muted-foreground" : ""}>{it.label}</span>
             </label>
           ))}
         </div>
         <div className="mt-4 flex flex-col md:flex-row gap-2">
-          <Button variant="outline" className="flex-1"><Signature className="h-4 w-4" /> Capture customer signature</Button>
+          <Button variant="outline" className="flex-1" onClick={() => setSignatureOpen(true)}><Signature className="h-4 w-4" /> {job.signatureDataUrl ? "Update customer signature" : "Capture customer signature"}</Button>
+          {isOwner && <label className="flex flex-1 items-center gap-2 text-sm"><span>Actual job cost ($)</span><Input type="number" min="0" step="0.01" value={actualCost} onChange={(e) => setActualCost(e.target.value)} /></label>}
           <Button
             className="flex-1 gradient-primary text-primary-foreground font-bold"
             disabled={done < items.length}
-            onClick={() => { set((s) => ({ ...s, jobs: s.jobs.map((j) => j.id === job.id ? { ...j, status: "completed", actualCost: j.quotedPrice * 0.62 } : j) })); toast.success("Job closed out"); }}
+            onClick={() => {
+              const parsedCost = actualCost.trim() === "" ? undefined : Number(actualCost);
+              if (parsedCost !== undefined && (!Number.isFinite(parsedCost) || parsedCost < 0)) return toast.error("Actual cost must be a non-negative number.");
+              set((s) => ({ ...s, jobs: s.jobs.map((j) => j.id === job.id ? {
+                ...j,
+                status: "completed",
+                completedAt: new Date().toISOString(),
+                ...(parsedCost === undefined ? {} : { actualCost: parsedCost }),
+              } : j) }));
+              toast.success(parsedCost === undefined ? "Job closed. Add actual cost in Profit when available." : "Job closed out");
+            }}
           >
             <CheckCircle2 className="h-4 w-4" /> Close job
           </Button>
         </div>
       </Card>
+
+      <SignatureDialog
+        open={signatureOpen}
+        onOpenChange={setSignatureOpen}
+        onSave={(signatureDataUrl) => {
+          set((s) => ({ ...s, jobs: s.jobs.map((j) => j.id === job.id ? {
+            ...j,
+            signatureDataUrl,
+            closeoutChecklist: { ...j.closeoutChecklist, signature: true },
+          } : j) }));
+          setSignatureOpen(false);
+          toast.success("Customer signature saved");
+        }}
+      />
 
       <EditJobSheet
         open={editOpen}
@@ -214,6 +277,96 @@ function JobDetail() {
         }}
       />
     </div>
+  );
+}
+
+function SignatureDialog({
+  open,
+  onOpenChange,
+  onSave,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSave: (signature: string) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false);
+  const [hasInk, setHasInk] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    setHasInk(false);
+  }, [open]);
+
+  function point(event: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height,
+    };
+  }
+
+  function clear() {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+    setHasInk(false);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Customer signature</DialogTitle></DialogHeader>
+        <p className="text-sm text-muted-foreground">Ask the customer to sign below using a finger, stylus, or mouse.</p>
+        <canvas
+          ref={canvasRef}
+          width={700}
+          height={220}
+          className="w-full h-40 rounded-md border bg-white touch-none"
+          onPointerDown={(event) => {
+            const canvas = canvasRef.current;
+            const context = canvas?.getContext("2d");
+            if (!canvas || !context) return;
+            canvas.setPointerCapture(event.pointerId);
+            const p = point(event);
+            context.beginPath();
+            context.moveTo(p.x, p.y);
+            context.lineWidth = 3;
+            context.lineCap = "round";
+            context.strokeStyle = "#111827";
+            drawing.current = true;
+          }}
+          onPointerMove={(event) => {
+            if (!drawing.current) return;
+            const context = canvasRef.current?.getContext("2d");
+            if (!context) return;
+            const p = point(event);
+            context.lineTo(p.x, p.y);
+            context.stroke();
+            setHasInk(true);
+          }}
+          onPointerUp={() => { drawing.current = false; }}
+          onPointerCancel={() => { drawing.current = false; }}
+        />
+        <DialogFooter className="flex-row justify-between">
+          <Button type="button" variant="outline" onClick={clear}>Clear</Button>
+          <Button
+            type="button"
+            disabled={!hasInk}
+            onClick={() => {
+              const canvas = canvasRef.current;
+              if (!canvas || !hasInk) return toast.error("Capture the signature before saving.");
+              onSave(canvas.toDataURL("image/png"));
+            }}
+          >Save signature</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

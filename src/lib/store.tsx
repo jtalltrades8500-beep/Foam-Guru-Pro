@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  PRODUCTS, EQUIPMENT,
+  PRODUCTS, EQUIPMENT, JOBS, CUSTOMERS, CREW, MATERIALS, ESTIMATES,
   type Customer, type CrewMember, type FoamProduct, type MaterialLot,
   type Equipment, type Job, type Estimate,
 } from "./seed";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 
 
 
@@ -22,6 +23,10 @@ export type SessionLog = {
   boardFeet: number;
   currentSprayerId?: string;
   rotationStartedAt?: string;
+  sessionGroupId?: string;
+  equipmentId?: string;
+  durationSeconds?: number;
+  laborEntries?: { employeeId: string; startedAt: string; endedAt?: string }[];
 };
 
 export type ChatMsg = { id: string; role: "user" | "assistant"; content: string; ts: string };
@@ -131,11 +136,11 @@ const defaultState: AppState = {
 };
 
 
-function load(): AppState {
-  if (typeof window === "undefined") return defaultState;
+function load(): { state: AppState; error?: string } {
+  if (typeof window === "undefined") return { state: defaultState };
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return defaultState;
+    if (!raw) return { state: defaultState };
     const parsed = JSON.parse(raw);
     const merged: AppState = { ...defaultState, ...parsed };
     // Ensure the boss is present in the employee roster even for existing sessions
@@ -159,9 +164,12 @@ function load(): AppState {
       );
     }
 
-    return merged;
-  } catch {
-    return defaultState;
+    return { state: merged };
+  } catch (error) {
+    return {
+      state: defaultState,
+      error: error instanceof Error ? `Local data could not be loaded: ${error.message}` : "Local data could not be loaded.",
+    };
   }
 }
 
@@ -169,7 +177,10 @@ function load(): AppState {
 type Ctx = {
   state: AppState;
   set: (updater: (s: AppState) => AppState) => void;
-  reset: () => void;
+  loadDemoData: () => boolean;
+  syncStatus: "loading" | "syncing" | "synced" | "local-only" | "error";
+  syncError: string | null;
+  storageError: string | null;
 };
 
 const StoreContext = createContext<Ctx | null>(null);
@@ -180,9 +191,12 @@ const SHARED_KEYS: (keyof AppState)[] = [
   "products", "materials", "equipment", "estimates", "sessions", "settings",
 ];
 
-function pickShared(s: AppState): Partial<AppState> {
-  const out: Partial<AppState> = {};
-  for (const k of SHARED_KEYS) (out as any)[k] = (s as any)[k];
+function pickShared(s: AppState): Json {
+  const out: { [key: string]: Json | undefined } = {};
+  for (const key of SHARED_KEYS) {
+    const serialized = JSON.stringify(s[key]);
+    if (serialized !== undefined) out[key] = JSON.parse(serialized) as Json;
+  }
   return out;
 }
 
@@ -204,28 +218,60 @@ function mergeShared(local: AppState, remote: Partial<AppState>): AppState {
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(defaultState);
   const [hydrated, setHydrated] = useState(false);
+  const [remoteWritable, setRemoteWritable] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<Ctx["syncStatus"]>("loading");
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [retryVersion, setRetryVersion] = useState(0);
   const applyingRemote = useRef(false);
+  const stateRef = useRef(state);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { stateRef.current = state; }, [state]);
 
   // Initial hydrate from localStorage, then Supabase.
   useEffect(() => {
-    setState(load());
+    const local = load();
+    setState(local.state);
     setHydrated(true);
-    (async () => {
+    if (local.error) setStorageError(local.error);
+    let cancelled = false;
+    async function hydrateRemote() {
       try {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from("company_state")
           .select("data")
           .eq("id", "default")
           .maybeSingle();
+        if (error) throw error;
         const remote = (data?.data ?? {}) as Partial<AppState>;
+        if (cancelled) return;
         if (remote && Object.keys(remote).length > 0) {
           applyingRemote.current = true;
           setState((prev) => mergeShared(prev, remote));
           setTimeout(() => { applyingRemote.current = false; }, 50);
         }
-      } catch {}
-    })();
+        setRemoteWritable(true);
+        setSyncStatus("synced");
+        setSyncError(null);
+      } catch (error) {
+        if (cancelled) return;
+        setRemoteWritable(false);
+        setSyncStatus("local-only");
+        setSyncError(error instanceof Error ? error.message : "Could not load shared company data.");
+      }
+    }
+    void hydrateRemote();
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || !session) {
+        setRemoteWritable(false);
+        setSyncStatus("local-only");
+        setSyncError("Sign in to sync changes across devices.");
+      } else if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        window.setTimeout(() => { void hydrateRemote(); }, 0);
+      }
+    });
 
     // Realtime subscription — other teammates' updates apply live.
     const channel = supabase
@@ -234,42 +280,101 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         "postgres_changes",
         { event: "*", schema: "public", table: "company_state", filter: "id=eq.default" },
         (payload) => {
-          const remote = ((payload.new as any)?.data ?? {}) as Partial<AppState>;
+          const remote = ((payload.new as { data?: Json } | null)?.data ?? {}) as Partial<AppState>;
           if (!remote) return;
           applyingRemote.current = true;
           setState((prev) => mergeShared(prev, remote));
           setTimeout(() => { applyingRemote.current = false; }, 50);
         },
       )
-      .subscribe();
+      .subscribe((status, error) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setSyncStatus("error");
+          setSyncError(error?.message ?? "Realtime updates are unavailable.");
+        }
+      });
 
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      cancelled = true;
+      authListener.subscription.unsubscribe();
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  useEffect(() => {
+    const online = () => setRetryVersion((n) => n + 1);
+    const offline = () => {
+      setSyncStatus("local-only");
+      setSyncError("Offline. Changes are saved on this device but are not synced yet.");
+    };
+    window.addEventListener("online", online);
+    window.addEventListener("offline", offline);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
   }, []);
 
   // Persist locally + push shared fields to Supabase (debounced).
   useEffect(() => {
     if (!hydrated) return;
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {}
-    if (applyingRemote.current) return;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state));
+      setStorageError(null);
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Could not save data on this device.");
+    }
+    if (!remoteWritable || applyingRemote.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       try {
-        const { data: auth } = await supabase.auth.getUser();
-        if (!auth.user) return;
-        await supabase.from("company_state").upsert({
+        const { data: auth, error: authError } = await supabase.auth.getUser();
+        if (authError) throw authError;
+        if (!auth.user) {
+          setSyncStatus("local-only");
+          setSyncError("Sign in to sync changes across devices.");
+          return;
+        }
+        setSyncStatus("syncing");
+        const { error } = await supabase.from("company_state").upsert({
           id: "default",
-          data: pickShared(state) as any,
+          data: pickShared(state),
           updated_at: new Date().toISOString(),
           updated_by: auth.user.id,
         });
-      } catch {}
+        if (error) throw error;
+        setSyncStatus("synced");
+        setSyncError(null);
+      } catch (error) {
+        setSyncStatus("error");
+        setSyncError(error instanceof Error ? error.message : "Could not sync company data.");
+      }
     }, 600);
-  }, [state, hydrated]);
+  }, [state, hydrated, remoteWritable, retryVersion]);
 
   const set = (updater: (s: AppState) => AppState) => setState((s) => updater(s));
-  const reset = () => setState(defaultState);
+  const loadDemoData = () => {
+    if (!remoteWritable) return false;
+    const hasBusinessRecords = (current: AppState) =>
+      current.jobs.length > 0 || current.customers.length > 0 || current.crew.length > 0 ||
+      current.materials.length > 0 || current.estimates.length > 0 || current.sessions.length > 0;
+    if (hasBusinessRecords(stateRef.current)) return false;
+    setState((current) => {
+      if (hasBusinessRecords(current)) return current;
+      return {
+        ...current,
+        jobs: JOBS,
+        customers: CUSTOMERS,
+        crew: CREW,
+        materials: MATERIALS,
+        estimates: ESTIMATES,
+        equipment: EQUIPMENT,
+      };
+    });
+    return true;
+  };
 
-  return <StoreContext.Provider value={{ state, set, reset }}>{children}</StoreContext.Provider>;
+  return <StoreContext.Provider value={{ state, set, loadDemoData, syncStatus, syncError, storageError }}>{children}</StoreContext.Provider>;
 }
 
 export function useStore() {

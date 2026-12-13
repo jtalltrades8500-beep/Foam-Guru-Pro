@@ -3,7 +3,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { generateText, Output, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
-import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import { createOpenAIProvider } from "./openai.server";
 
 const InputSchema = z.object({
   description: z.string().min(3),
@@ -53,11 +53,11 @@ Warnings must include ignition barrier when closed-cell is in living space, and 
 export const draftEstimate = createServerFn({ method: "POST" })
   .validator((input: unknown) => InputSchema.parse(input))
   .handler(async ({ data }) => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) throw new Error("Missing OPENAI_API_KEY. Add it as a server-side deployment secret.");
 
-    const gateway = createLovableAiGatewayProvider(key);
-    const model = gateway("google/gemini-3-flash-preview");
+    const openai = createOpenAIProvider(key);
+    const model = openai("gpt-4o-mini");
 
     const prompt = `Project: ${data.description}\n\nProduce a structured estimate draft. Keep areas focused (1-4 items).`;
 

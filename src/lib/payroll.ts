@@ -44,11 +44,27 @@ export function computeWeeklyPay(
   const e = endOfWeek(weekAnchor).getTime();
   return employees.map((emp) => {
     const wk = sessions.filter((sess) => {
-      if (sess.currentSprayerId !== emp.id) return false;
+      if (sess.laborEntries?.length) {
+        return sess.laborEntries.some((entry) => {
+          if (entry.employeeId !== emp.id) return false;
+          const start = new Date(entry.startedAt).getTime();
+          const end = entry.endedAt ? new Date(entry.endedAt).getTime() : Date.now();
+          return start < e && end > s;
+        });
+      }
       const t = new Date(sess.startedAt).getTime();
-      return t >= s && t < e;
+      return sess.currentSprayerId === emp.id && t >= s && t < e;
     });
-    const hours = wk.reduce((sum, x) => sum + sessionHours(x), 0);
+    const hours = wk.reduce((sum, sess) => {
+      const entries = sess.laborEntries?.filter((entry) => entry.employeeId === emp.id);
+      if (!entries?.length) return sum + (sess.currentSprayerId === emp.id ? sessionHours(sess) : 0);
+      return sum + entries.reduce((entrySum, entry) => {
+        const start = new Date(entry.startedAt).getTime();
+        const end = entry.endedAt ? new Date(entry.endedAt).getTime() : Date.now();
+        const overlap = Math.max(0, Math.min(end, e) - Math.max(start, s));
+        return entrySum + overlap / 36e5;
+      }, 0);
+    }, 0);
     if (emp.payType === "salary") {
       const weekly = (emp.annualSalary ?? 0) / 52;
       return { employee: emp, hours, regularHours: hours, overtimeHours: 0, gross: weekly, sessionCount: wk.length };

@@ -1,9 +1,9 @@
 // Derives reminders from store state: upcoming jobs, equipment maintenance,
 // low-stock materials, and inactive crew who still hold certifications.
-import type { Job, Equipment, MaterialLot, FoamProduct, Customer, CrewMember } from "@/lib/seed";
+import type { Job, Equipment, MaterialLot, FoamProduct, Customer, CrewMember, Estimate } from "@/lib/seed";
 
 export type ReminderSeverity = "info" | "warn" | "critical";
-export type ReminderKind = "upcoming_job" | "equipment_service" | "material_low" | "material_stale" | "job_attention" | "crew_inactive";
+export type ReminderKind = "upcoming_job" | "equipment_service" | "material_low" | "material_stale" | "job_attention" | "crew_inactive" | "estimate_followup";
 
 export type Reminder = {
   id: string;
@@ -25,6 +25,8 @@ export function buildReminders(input: {
   products: FoamProduct[];
   customers: Customer[];
   crew: CrewMember[];
+  estimates?: Estimate[];
+  notifications?: { lowMaterial: boolean; estimateFollowup: boolean };
   now?: Date;
 }): Reminder[] {
   const now = input.now ?? new Date();
@@ -94,6 +96,7 @@ export function buildReminders(input: {
 
   // Low materials
   for (const m of input.materials) {
+    if (input.notifications?.lowMaterial === false) break;
     if (m.gallonsRemaining > m.reorderLevel) continue;
     const p = input.products.find((p) => p.id === m.productId);
     out.push({
@@ -105,6 +108,24 @@ export function buildReminders(input: {
       href: `/materials`,
       meta: `${m.gallonsRemaining} gal`,
     });
+  }
+
+  if (input.notifications?.estimateFollowup !== false) {
+    for (const estimate of input.estimates ?? []) {
+      if (estimate.status !== "sent" && estimate.status !== "viewed") continue;
+      const age = Math.floor((t - new Date(estimate.createdAt).getTime()) / MS_DAY);
+      if (age < 3) continue;
+      const customer = input.customers.find((c) => c.id === estimate.customerId);
+      out.push({
+        id: `estimate-${estimate.id}`,
+        kind: "estimate_followup",
+        severity: age >= 7 ? "warn" : "info",
+        title: `Follow up: ${estimate.code}`,
+        detail: `${customer?.name ?? "Customer"} — estimate has been ${estimate.status} for ${age} days.`,
+        href: "/estimates",
+        meta: `${age}d`,
+      });
+    }
   }
 
   // Opened >21d material (freshness check)

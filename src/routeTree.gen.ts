@@ -15,6 +15,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as CalendarRouteImport } from './routes/calendar'
 import { Route as CrewRouteImport } from './routes/crew'
 import { Route as CustomersRouteImport } from './routes/customers'
+import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as EmployeesRouteImport } from './routes/employees'
 import { Route as EstimatesRouteImport } from './routes/estimates'
 import { Route as FieldRouteImport } from './routes/field'
@@ -61,6 +62,11 @@ const CrewRoute = CrewRouteImport.update({
 const CustomersRoute = CustomersRouteImport.update({
   id: '/customers',
   path: '/customers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EmployeesRoute = EmployeesRouteImport.update({
@@ -156,6 +162,7 @@ export interface FileRoutesByFullPath {
   '/calendar': typeof CalendarRoute
   '/crew': typeof CrewRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/employees': typeof EmployeesRoute
   '/estimates': typeof EstimatesRoute
   '/field': typeof FieldRoute
@@ -181,6 +188,7 @@ export interface FileRoutesByTo {
   '/calendar': typeof CalendarRoute
   '/crew': typeof CrewRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/employees': typeof EmployeesRoute
   '/estimates': typeof EstimatesRoute
   '/field': typeof FieldRoute
@@ -207,6 +215,7 @@ export interface FileRoutesById {
   '/calendar': typeof CalendarRoute
   '/crew': typeof CrewRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/employees': typeof EmployeesRoute
   '/estimates': typeof EstimatesRoute
   '/field': typeof FieldRoute
@@ -234,6 +243,7 @@ export interface FileRouteTypes {
     | '/calendar'
     | '/crew'
     | '/customers'
+    | '/dashboard'
     | '/employees'
     | '/estimates'
     | '/field'
@@ -259,6 +269,7 @@ export interface FileRouteTypes {
     | '/calendar'
     | '/crew'
     | '/customers'
+    | '/dashboard'
     | '/employees'
     | '/estimates'
     | '/field'
@@ -284,6 +295,7 @@ export interface FileRouteTypes {
     | '/calendar'
     | '/crew'
     | '/customers'
+    | '/dashboard'
     | '/employees'
     | '/estimates'
     | '/field'
@@ -310,6 +322,7 @@ export interface RootRouteChildren {
   CalendarRoute: typeof CalendarRoute
   CrewRoute: typeof CrewRoute
   CustomersRoute: typeof CustomersRoute
+  DashboardRoute: typeof DashboardRoute
   EmployeesRoute: typeof EmployeesRoute
   EstimatesRoute: typeof EstimatesRoute
   FieldRoute: typeof FieldRoute
@@ -370,6 +383,13 @@ declare module '@tanstack/react-router' {
       path: '/customers'
       fullPath: '/customers'
       preLoaderRoute: typeof CustomersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard': {
+      id: '/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/employees': {
@@ -511,6 +531,7 @@ const rootRouteChildren: RootRouteChildren = {
   CalendarRoute: CalendarRoute,
   CrewRoute: CrewRoute,
   CustomersRoute: CustomersRoute,
+  DashboardRoute: DashboardRoute,
   EmployeesRoute: EmployeesRoute,
   EstimatesRoute: EstimatesRoute,
   FieldRoute: FieldRoute,

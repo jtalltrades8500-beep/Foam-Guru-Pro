@@ -81,6 +81,7 @@ function Invites() {
     try {
       const res = await createFn({ data: { email: email.trim(), role, sendEmail } });
       if (res.emailSent) toast.success(`Invite sent to ${email}`);
+      else if (res.existed && res.merged) toast.success(`${email} already has an account; role granted. No email was sent.`);
       else if (sendEmail && res.emailError) toast.warning(`Added to allow-list. Email failed: ${res.emailError}`);
       else toast.success(`${email} added to allow-list`);
       setEmail("");
@@ -111,7 +112,7 @@ function Invites() {
           <h3 className="font-bold">Invite a team member</h3>
         </div>
         <p className="text-xs text-muted-foreground">
-          Adds the email to the sign-in allow-list. If "Send email" is on, they receive a magic-link invite to set their password.
+          Adds the email to the sign-in allow-list. New accounts receive a Supabase invite email; existing accounts are granted the role without a new email.
         </p>
         <div className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
           <Input type="email" placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -129,7 +130,7 @@ function Invites() {
         <div className="flex items-center justify-between rounded-lg bg-surface-2 border border-border/50 p-3">
           <div>
             <div className="text-sm font-semibold">Send email invite</div>
-            <div className="text-xs text-muted-foreground">Off = allow-list only (they sign in on their own)</div>
+            <div className="text-xs text-muted-foreground">Existing accounts are linked without sending another email.</div>
           </div>
           <Switch checked={sendEmail} onCheckedChange={setSendEmail} />
         </div>
@@ -194,12 +195,12 @@ function Roster() {
       try {
         const inviteRole: "owner" | "field" = editing.role === "Owner" ? "owner" : "field";
         const res = await inviteFn({ data: { email, role: inviteRole, sendEmail: true } });
-        if (res.merged && res.emailSent) toast.success(`Linked existing account · magic link sent to ${email}`);
-        else if (res.merged) toast.success(`Linked existing account for ${email}`);
+        if (res.merged && res.emailSent) toast.success(`Linked existing account · invite sent to ${email}`);
+        else if (res.merged && res.existed) toast.success(`Linked existing account for ${email}. No email was sent.`);
         else if (res.emailSent) toast.success(`Invite sent to ${email}`);
         else toast.warning(`Saved · email failed: ${res.emailError ?? "unknown"}`);
-      } catch (err: any) {
-        toast.warning(`Saved · invite failed: ${err?.message ?? "unknown"}`);
+      } catch (err) {
+        toast.warning(`Saved · invite failed: ${err instanceof Error ? err.message : "unknown"}`);
       }
     } else if (isNew && sendInvite && !email) {
       toast.success("Saved (add an email to send an invite)");

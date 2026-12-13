@@ -22,6 +22,21 @@ export type Job = {
   boardFeetInstalled?: number;
   notes?: string;
   photos?: string[];
+  completedAt?: string;
+  closeoutChecklist?: Record<string, boolean>;
+  signatureDataUrl?: string;
+  readinessCheck?: {
+    status: "READY" | "CAUTION" | "DO_NOT_SPRAY";
+    checkedAt: string;
+    ambientF: number;
+    substrateF: number;
+    rh: number;
+    aHoseF: number;
+    bHoseF: number;
+    aPsi: number;
+    bPsi: number;
+  };
+  fieldSessionBaseline?: { boardFeet: number; gallons: number };
 };
 
 export type Customer = {
@@ -45,6 +60,7 @@ export type CrewMember = {
   avgYieldPct: number;
   qualityScore: number;
   callbacks: number;
+  employeeId?: string;
 };
 
 export type FoamProduct = {

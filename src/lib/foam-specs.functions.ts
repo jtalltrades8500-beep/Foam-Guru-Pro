@@ -1,8 +1,8 @@
 // Server function: AI lookup of a spray-foam product's technical data sheet
-// (TDS) values via Lovable AI Gateway. Returns a structured spec sheet the
+// (TDS) values via OpenAI. Returns a structured spec sheet the
 // Materials UI displays and the app caches.
 import { createServerFn } from "@tanstack/react-start";
-import { createLovableAiGatewayProvider } from "./ai-gateway.server";
+import { createOpenAIProvider } from "./openai.server";
 import { generateText, Output, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
 
@@ -55,11 +55,11 @@ const SpecSchema = z.object({
 export const lookupFoamSpecs = createServerFn({ method: "POST" })
   .validator((raw: unknown) => InputSchema.parse(raw))
   .handler(async ({ data }): Promise<FoamSpec> => {
-    const key = process.env.LOVABLE_API_KEY;
-    if (!key) throw new Error("Missing LOVABLE_API_KEY");
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) throw new Error("Missing OPENAI_API_KEY. Add it as a server-side deployment secret.");
 
-    const gateway = createLovableAiGatewayProvider(key);
-    const model = gateway("google/gemini-3.6-flash");
+    const openai = createOpenAIProvider(key);
+    const model = openai("gpt-4o-mini");
 
     const prompt = `Look up the manufacturer technical data sheet (TDS) for this spray polyurethane foam product and return the key values.
 

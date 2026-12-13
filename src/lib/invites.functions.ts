@@ -51,19 +51,12 @@ export const createInvite = createServerFn({ method: "POST" })
 
     // 2. Look up an existing auth user with this email — merge if found.
     let existingUserId: string | null = null;
-    try {
-      // getUserByEmail is available on newer supabase-js; fall back to a scan.
-      const anyAdmin = supabaseAdmin.auth.admin as any;
-      if (typeof anyAdmin.getUserByEmail === "function") {
-        const { data: got } = await anyAdmin.getUserByEmail(email);
-        existingUserId = got?.user?.id ?? got?.id ?? null;
-      }
-      if (!existingUserId) {
-        const { data: list } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 });
-        existingUserId = list?.users?.find((u) => (u.email ?? "").toLowerCase() === email)?.id ?? null;
-      }
-    } catch {
-      existingUserId = null;
+    for (let page = 1; !existingUserId; page += 1) {
+      const { data: list, error: listError } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 1000 });
+      if (listError) throw new Error(listError.message);
+      const users = list?.users ?? [];
+      existingUserId = users.find((user) => (user.email ?? "").toLowerCase() === email)?.id ?? null;
+      if (existingUserId || users.length < 1000) break;
     }
 
     let merged = false;
@@ -72,20 +65,16 @@ export const createInvite = createServerFn({ method: "POST" })
       const { error: roleErr } = await supabaseAdmin
         .from("user_roles")
         .upsert({ user_id: existingUserId, role: data.role }, { onConflict: "user_id,role" });
-      if (!roleErr) merged = true;
+      if (roleErr) throw new Error(roleErr.message);
+      merged = true;
     }
 
     let emailSent = false;
     let emailError: string | null = null;
     if (data.sendEmail) {
       if (existingUserId) {
-        // Existing account — send a magic link so they can sign in and pick up the new role.
-        const { error: linkErr } = await supabaseAdmin.auth.admin.generateLink({
-          type: "magiclink",
-          email,
-        });
-        if (linkErr) emailError = linkErr.message;
-        else emailSent = true;
+        // Existing users already have credentials; do not claim a generated link was emailed.
+        emailError = "Existing account linked. No email was sent.";
       } else {
         const { error: inviteErr } = await supabaseAdmin.auth.admin.inviteUserByEmail(email);
         if (inviteErr) emailError = inviteErr.message;
