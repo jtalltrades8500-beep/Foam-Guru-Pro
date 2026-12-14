@@ -143,8 +143,8 @@ export const Route = createFileRoute("/api/job-reminders")({
         }
 
         const now = new Date();
-        if (getCentralHour(now) !== 16) {
-          return Response.json({ sent: 0, skipped: "Outside the 4:00 PM Central send window." });
+        if (![16, 17].includes(getCentralHour(now))) {
+          return Response.json({ sent: 0, skipped: "Outside the daily Central send window." });
         }
 
         try {
